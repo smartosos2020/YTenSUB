@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { ChevronDown, ChevronRight, LayoutGrid, List, Star } from 'lucide-react'
 import { api, FAVS_CHANGED_EVENT } from '../api'
 import { openVideoInBrowse } from '../lib/open-video'
-import { cn } from '@renderer/lib/utils'
+import { cn, keepFocus } from '@renderer/lib/utils'
 import { Favorite, Folder } from '../../../shared/types'
 import { IconButton } from './ui/icon-button'
 import { EmptyState } from './ui/empty-state'
@@ -60,10 +60,10 @@ export default function FavoritesTab(): JSX.Element {
   return (
     <div className="ui-v2 min-h-0 flex-1 overflow-y-auto px-2 pb-3">
       <div className="flex justify-end gap-0.5 px-1 pb-1">
-        <IconButton label="网格" active={mode === 'grid'} onClick={() => setMode('grid')}>
+        <IconButton label="网格" active={mode === 'grid'} onMouseDown={keepFocus} onClick={() => setMode('grid')}>
           <LayoutGrid />
         </IconButton>
-        <IconButton label="列表" active={mode === 'list'} onClick={() => setMode('list')}>
+        <IconButton label="列表" active={mode === 'list'} onMouseDown={keepFocus} onClick={() => setMode('list')}>
           <List />
         </IconButton>
       </div>
@@ -75,6 +75,7 @@ export default function FavoritesTab(): JSX.Element {
             <button
               type="button"
               aria-expanded={open}
+              onMouseDown={keepFocus}
               onClick={() => toggle(g.key)}
               className="flex w-full items-center gap-1.5 rounded-[8px] px-2 py-1.5 text-left text-[13px] text-fg-2 outline-none transition-colors duration-150 select-none hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-ring/50"
             >
@@ -93,6 +94,7 @@ export default function FavoritesTab(): JSX.Element {
                   <button
                     type="button"
                     key={fav.videoId}
+                    onMouseDown={keepFocus}
                     onClick={() => openVideoInBrowse(navigate, fav.videoId)}
                     className={cn(
                       'group min-w-0 text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring/50',

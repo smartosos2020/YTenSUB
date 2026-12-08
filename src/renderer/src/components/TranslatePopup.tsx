@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { Check, Copy, Volume2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '../api'
@@ -194,7 +194,16 @@ export default function TranslatePopup({
     })
   }
 
-  const top = Math.min(rect.bottom + 8, window.innerHeight - 220)
+  // 卡片高度随内容变化（释义、语境释义加载后变高）：每次渲染后量一次，变了才更新
+  const [cardHeight, setCardHeight] = useState(0)
+  useLayoutEffect(() => {
+    const h = ref.current?.offsetHeight ?? 0
+    if (h !== cardHeight) setCardHeight(h)
+  })
+  // 默认放在词下方；下方放不下（字幕在画面底部时）翻到词上方，不盖住正在看的字幕
+  const below = rect.bottom + 8
+  const top =
+    below + cardHeight <= window.innerHeight - 8 ? below : Math.max(8, rect.top - 8 - cardHeight)
   const left = Math.min(Math.max(8, rect.left), window.innerWidth - 360)
   const ready = result && result !== 'loading' ? result : null
 

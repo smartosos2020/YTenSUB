@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useRef, type JSX, type ReactNode } from '
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Captions, CaptionsOff, Download, Ellipsis, Loader2 } from 'lucide-react'
 import { Cue, findActiveCueIndex } from '../../../shared/captions'
-import { cn } from '@renderer/lib/utils'
+import { cn, keepFocus } from '@renderer/lib/utils'
 import { formatOffset } from '../lib/format'
 import WordSpans from './WordSpans'
 import { ICON_BUTTON, IconButton } from './ui/icon-button'
@@ -175,7 +175,7 @@ function SubsToolbar({
         </span>
       )}
       <span className="flex-1" />
-      <IconButton label="导出双语字幕（SRT）" disabled={disabled} onClick={onExport}>
+      <IconButton label="导出双语字幕（SRT）" disabled={disabled} onMouseDown={keepFocus} onClick={onExport}>
         <Download />
       </IconButton>
       {hasMenu && (
@@ -185,6 +185,7 @@ function SubsToolbar({
               <button
                 type="button"
                 aria-label="更多"
+                onMouseDown={keepFocus}
                 className={cn(ICON_BUTTON, 'data-[state=open]:bg-hover-2')}
               >
                 <Ellipsis />

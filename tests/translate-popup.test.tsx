@@ -133,6 +133,24 @@ describe('TranslatePopup', () => {
     expect(toastMock).not.toHaveBeenCalled()
   })
 
+  it('flips above the word when there is no room below', async () => {
+    const spy = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(200)
+    try {
+      const bottomWord = new DOMRect(10, window.innerHeight - 60, 40, 20)
+      const { container } = renderPopup({ rect: bottomWord })
+      await flush()
+      const card = container.querySelector<HTMLElement>('.translate-popup')!
+      expect(card.style.top).toBe(`${bottomWord.top - 8 - 200}px`)
+      cleanup()
+      const { container: c2 } = renderPopup()
+      await flush()
+      // 上方有空间的老位置：词下方 8px
+      expect(c2.querySelector<HTMLElement>('.translate-popup')!.style.top).toBe('38px')
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('outside click', async () => {
     const { onClose } = renderPopup()
     await flush()

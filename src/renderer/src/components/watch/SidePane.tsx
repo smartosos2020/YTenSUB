@@ -65,6 +65,12 @@ export function SidePane({
               <Tabs.Trigger
                 key={t.value}
                 value={t.value}
+                // 鼠标按下直接切换且不抢焦点（Radix 的切换因 defaultPrevented 跳过），播控快捷键仍然生效
+                onMouseDown={(e) => {
+                  if (e.button !== 0 || e.ctrlKey) return
+                  e.preventDefault()
+                  onTabChange(t.value)
+                }}
                 className="h-7 rounded-[8px] px-2.5 text-[13px] text-fg-2 outline-none transition-colors duration-150 hover:text-fg focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=active]:bg-hover-2 data-[state=active]:font-medium data-[state=active]:text-fg"
               >
                 {t.label}

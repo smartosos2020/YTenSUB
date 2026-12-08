@@ -201,7 +201,11 @@ describe('App 冒烟', () => {
     const pane = within(view.getByRole('complementary', { name: '观看页右栏' }))
     expect(pane.getAllByRole('tab').map((t) => t.textContent)).toEqual(['字幕', '本片生词', '收藏夹'])
     expect(pane.getByRole('tab', { name: '字幕' }).getAttribute('aria-selected')).toBe('true')
-    await act(async () => { fireEvent.mouseDown(pane.getByRole('tab', { name: '收藏夹' })) })
+    // 鼠标按下即切换，且不抢焦点（defaultPrevented），点完页签播控快捷键仍然生效
+    let notPrevented = true
+    await act(async () => { notPrevented = fireEvent.mouseDown(pane.getByRole('tab', { name: '收藏夹' })) })
+    expect(notPrevented).toBe(false)
+    expect(pane.getByRole('tab', { name: '收藏夹' }).getAttribute('aria-selected')).toBe('true')
     expect(await pane.findByText('还没有收藏，点标题栏收藏按钮收藏当前视频')).toBeTruthy()
     await act(async () => { fireEvent.mouseDown(pane.getByRole('tab', { name: '本片生词' })) })
     expect(pane.getByText('这个视频还没有收过生词')).toBeTruthy()

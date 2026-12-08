@@ -13,7 +13,7 @@ import {
   RefreshCw,
   X
 } from 'lucide-react'
-import { cn } from '@renderer/lib/utils'
+import { cn, keepFocus } from '@renderer/lib/utils'
 import { IconButton } from './ui/icon-button'
 
 interface Props {
@@ -98,13 +98,13 @@ export default function LocalPlaylist({ currentPath, openingPath, onPlay, action
   return (
     <div className="local-playlist ui-v2 flex min-h-0 min-w-0 flex-1 flex-col">
       {actionsContainer && createPortal(
-        <IconButton label="添加文件夹" disabled={busy} onClick={() => void addFolder()}>
+        <IconButton label="添加文件夹" disabled={busy} onMouseDown={keepFocus} onClick={() => void addFolder()}>
           <FolderPlus />
         </IconButton>,
         actionsContainer
       )}
       {refreshContainer && createPortal(
-        <IconButton label="刷新播放列表" disabled={busy} onClick={() => void refresh()}>
+        <IconButton label="刷新播放列表" disabled={busy} onMouseDown={keepFocus} onClick={() => void refresh()}>
           <RefreshCw className={busy ? 'animate-spin' : undefined} />
         </IconButton>,
         refreshContainer
@@ -123,6 +123,7 @@ export default function LocalPlaylist({ currentPath, openingPath, onPlay, action
                   type="button"
                   className="local-playlist-folder-toggle flex min-w-0 flex-1 items-center gap-1.5 rounded-[8px] px-2 py-1.5 text-left text-[13px] text-fg-2 outline-none transition-colors duration-150 hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-ring/50"
                   aria-expanded={open}
+                  onMouseDown={keepFocus}
                   title={folder.path}
                   onClick={() => toggleFolder(folder.path)}
                 >
@@ -157,6 +158,7 @@ export default function LocalPlaylist({ currentPath, openingPath, onPlay, action
                         aria-current={current ? 'true' : undefined}
                         disabled={openingPath !== null}
                         title={video.name}
+                        onMouseDown={keepFocus}
                         onClick={() => onPlay(video.path)}
                       >
                         <Play className={cn('size-3 shrink-0', current ? 'fill-current text-brand-text' : 'text-fg-3')} aria-hidden />

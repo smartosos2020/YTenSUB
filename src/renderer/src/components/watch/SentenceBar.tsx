@@ -1,8 +1,9 @@
-import type { JSX, MouseEvent } from 'react'
+import type { JSX } from 'react'
 import { Ellipsis, Pause, Play, Repeat1, SkipBack, SkipForward } from 'lucide-react'
 import { MORE_RATES, RATE_PRESETS, SLOW_RATE } from '../../../../shared/sentence-nav'
 import type { SentenceControls } from '@renderer/hooks/useSentenceControls'
 import { IconButton } from '@renderer/components/ui/icon-button'
+import { keepFocus } from '@renderer/lib/utils'
 import { Segmented } from '@renderer/components/ui/segmented'
 import {
   DropdownMenu,
@@ -10,9 +11,6 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger
 } from '@renderer/components/ui/dropdown-menu'
-
-/** 鼠标按下不抢焦点：点完按钮，Space / 方向键等快捷键仍然生效 */
-const keepFocus = (e: MouseEvent): void => e.preventDefault()
 
 const rateLabel = (rate: number): string => `${rate}×`
 

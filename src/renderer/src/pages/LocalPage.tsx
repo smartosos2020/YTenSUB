@@ -37,7 +37,7 @@ import {
   DropdownMenuSeparator
 } from '../components/ui/dropdown-menu'
 import { SidePane } from '../components/watch/SidePane'
-import { cn } from '@renderer/lib/utils'
+import { cn, keepFocus } from '@renderer/lib/utils'
 import { formatOffset } from '../lib/format'
 import {
   Captions,
@@ -672,11 +672,11 @@ export default function LocalPage({ isActive = true, openRequest }: {
   return (
     <div className="local-page ui-v2 flex min-h-0 min-w-0 flex-1 flex-col bg-panel">
       <div className="local-toolbar flex h-11 shrink-0 items-center gap-1 border-b border-line px-2">
-        <IconButton label="打开视频" onClick={() => void openVideo()}>
+        <IconButton label="打开视频" onMouseDown={keepFocus} onClick={() => void openVideo()}>
           <FolderOpen />
         </IconButton>
         <span className="local-playlist-actions inline-flex shrink-0" ref={setPlaylistActions} />
-        <IconButton label="选择本地字幕" disabled={!media} onClick={() => void openSubtitle()}>
+        <IconButton label="选择本地字幕" disabled={!media} onMouseDown={keepFocus} onClick={() => void openSubtitle()}>
           <Captions />
         </IconButton>
         {media && (
@@ -690,7 +690,7 @@ export default function LocalPage({ isActive = true, openRequest }: {
               aria-label="字幕搜索词"
               placeholder="剧名与季集，如 Young Sheldon S01E02"
             />
-            <IconButton label="在线找英文字幕" aria-busy={searching || undefined} onClick={() => void searchOnline()}>
+            <IconButton label="在线找英文字幕" aria-busy={searching || undefined} onMouseDown={keepFocus} onClick={() => void searchOnline()}>
               {searching ? <Loader2 className="animate-spin" /> : <Search />}
             </IconButton>
             {candidates.length > 0 && (
@@ -795,6 +795,7 @@ export default function LocalPage({ isActive = true, openRequest }: {
               <div className="local-fullscreen-button absolute top-3 right-3 z-30">
                 <IconButton
                   label={isFullscreen ? '退出全屏' : '全屏'}
+                  onMouseDown={keepFocus}
                   className="border border-white/15 bg-black/55 text-white/90 hover:bg-black/75 active:bg-black/75"
                   onClick={() => void toggleFullscreen()}
                 >
