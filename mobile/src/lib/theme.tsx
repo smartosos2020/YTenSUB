@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { useColorScheme } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { DEFAULT_ACCENT, palette, type Palette } from '../../../src/shared/design-tokens'
-import { parseStoredMode, resolveDark, type ThemeMode } from './theme-mode'
+import { loadStoredMode, parseStoredMode, resolveDark, type ThemeMode } from './theme-mode'
 
 export { parseStoredMode, resolveDark }
 export type { ThemeMode }
@@ -55,27 +55,28 @@ const Ctx = createContext<ThemeCtx>({
 })
 
 /** 主题 Provider：默认跟随系统，选择持久化到 AsyncStorage（system | dark | light） */
-export function ThemeProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
+export function ThemeProvider({ children }: { children: React.ReactNode }): React.JSX.Element | null {
   const system = useColorScheme()
-  // 读取存储前按"跟随系统"渲染，避免先闪一下夜间
-  const [mode, setModeState] = useState<ThemeMode>('system')
+  // null = 尚未读到存储值。读到前不渲染子树（原生启动页仍盖着），
+  // 避免存储的夜间 / 白天与系统相反时启动先闪一下
+  const [stored, setStored] = useState<ThemeMode | null>(null)
 
   useEffect(() => {
-    void AsyncStorage.getItem(THEME_KEY)
-      .then((v) => setModeState(parseStoredMode(v)))
-      .catch(() => {})
+    void loadStoredMode(() => AsyncStorage.getItem(THEME_KEY)).then(setStored)
   }, [])
 
   const setMode = useCallback((m: ThemeMode): void => {
-    setModeState(m)
+    setStored(m)
     void AsyncStorage.setItem(THEME_KEY, m).catch(() => {})
   }, [])
 
+  const mode = stored ?? 'system'
   const dark = resolveDark(mode, system === 'dark' || system === 'light' ? system : null)
   const value = useMemo<ThemeCtx>(() => {
     const p = dark ? NIGHT_P : DAY_P
     return { dark, mode, setMode, colors: toColors(p), p }
   }, [dark, mode, setMode])
+  if (stored === null) return null
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
 

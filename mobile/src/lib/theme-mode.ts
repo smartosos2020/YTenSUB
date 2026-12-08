@@ -11,3 +11,12 @@ export function resolveDark(mode: ThemeMode, system: 'dark' | 'light' | null | u
   if (mode === 'system') return system !== 'light'
   return mode === 'dark'
 }
+
+/** 启动时读取存储的主题；读取失败按跟随系统 */
+export async function loadStoredMode(read: () => Promise<string | null>): Promise<ThemeMode> {
+  try {
+    return parseStoredMode(await read())
+  } catch {
+    return 'system'
+  }
+}

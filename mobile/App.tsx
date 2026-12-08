@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, ErrorUtils, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { Alert, BackHandler, ErrorUtils, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { StatusBar } from 'expo-status-bar'
 import { BgPlayer } from './modules/bg-player'
@@ -23,22 +24,20 @@ try {
 } catch {
   /* ErrorUtils 不可用的环境直接跳过 */
 }
-import BrowseScreen, { OpenVideoRequest } from './src/screens/BrowseScreen'
+import BrowseScreen, { BrowseHandle, OpenVideoRequest } from './src/screens/BrowseScreen'
 import CuratedScreen from './src/screens/CuratedScreen'
-import VocabScreen from './src/screens/VocabScreen'
-import ReviewScreen from './src/screens/ReviewScreen'
-import ShadowingScreen from './src/screens/ShadowingScreen'
+import StudyScreen from './src/screens/StudyScreen'
 import FavoritesScreen from './src/screens/FavoritesScreen'
 import MyScreen from './src/screens/MyScreen'
 import { storageErrorMessage, VocabItem, vocabList } from './src/lib/storage'
 import { primeAuth } from './src/lib/auth'
+import { AppTab, resolveBack } from './src/lib/back'
 import { ThemeProvider, useTheme } from './src/lib/theme'
-import BottomDock, { DockTab } from './src/components/BottomDock'
-
-type Tab = DockTab
+import TabBar from './src/components/TabBar'
+import { countDue } from '../src/shared/review'
 
 function Main(): React.JSX.Element {
-  const [tab, setTab] = useState<Tab>('browse')
+  const [tab, setTab] = useState<AppTab>('watch')
   const [hasVisitedCurated, setHasVisitedCurated] = useState(false)
   const [vocab, setVocab] = useState<VocabItem[]>([])
   // 精选/收藏页点卡片 → 带视频切到浏览页；nonce 保证重复打开同一视频也会导航
@@ -47,6 +46,15 @@ function Main(): React.JSX.Element {
   const insets = useSafeAreaInsets()
   const { colors } = useTheme()
   const vocabErrorShown = useRef(false)
+  // 返回键：观看页网页能否后退只进 ref（不触发渲染），后退经 browseRef 调用
+  const browseRef = useRef<BrowseHandle>(null)
+  const webCanGoBack = useRef(false)
+  const onCanGoBackChange = useCallback((can: boolean): void => {
+    webCanGoBack.current = can
+  }, [])
+  // 学习角标：到期词数，每分钟按当前时间重算
+  const [now, setNow] = useState(() => Date.now())
+  const studyBadge = countDue(vocab, now)
 
   const reloadVocab = useCallback((): void => {
     vocabList()
@@ -62,7 +70,7 @@ function Main(): React.JSX.Element {
   const openVideo = useCallback((videoId: string): void => {
     openNonce.current += 1
     setPendingVideo({ videoId, nonce: openNonce.current })
-    setTab('browse')
+    setTab('watch')
   }, [])
   const onVideoHandled = useCallback((): void => setPendingVideo(null), [])
 
@@ -75,15 +83,39 @@ function Main(): React.JSX.Element {
     void primeAuth()
   }, [])
 
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000)
+    return () => clearInterval(timer)
+  }, [])
+
+  // 安卓返回键：网页后退 → 其他标签回观看页 → 交给系统（退到后台）；打开着的 Modal 自己处理
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      switch (resolveBack({ tab, webCanGoBack: webCanGoBack.current })) {
+        case 'webview-back':
+          browseRef.current?.goBack()
+          return true
+        case 'to-watch':
+          setTab('watch')
+          return true
+        case 'system':
+          return false
+      }
+    })
+    return () => sub.remove()
+  }, [tab])
+
   return (
-    <View style={[styles.app, { backgroundColor: colors.bg }, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-      {/* 浏览页保持挂载：切走再回来视频不中断 */}
-      <View style={{ flex: 1, display: tab === 'browse' ? 'flex' : 'none' }}>
+    <View style={[styles.app, { backgroundColor: colors.bg }, { paddingTop: insets.top }]}>
+      {/* 观看页保持挂载：切走再回来视频不中断 */}
+      <View style={{ flex: 1, display: tab === 'watch' ? 'flex' : 'none' }}>
         <BrowseScreen
+          ref={browseRef}
           vocab={vocab}
           onVocabChanged={reloadVocab}
           openRequest={pendingVideo}
           onVideoHandled={onVideoHandled}
+          onCanGoBackChange={onCanGoBackChange}
         />
       </View>
       {hasVisitedCurated && (
@@ -95,19 +127,9 @@ function Main(): React.JSX.Element {
           />
         </View>
       )}
-      {tab === 'shadowing' && (
+      {tab === 'study' && (
         <View style={{ flex: 1 }}>
-          <ShadowingScreen vocab={vocab} />
-        </View>
-      )}
-      {tab === 'review' && (
-        <View style={{ flex: 1 }}>
-          <ReviewScreen vocab={vocab} onVocabChanged={reloadVocab} />
-        </View>
-      )}
-      {tab === 'vocab' && (
-        <View style={{ flex: 1 }}>
-          <VocabScreen vocab={vocab} onVocabChanged={reloadVocab} />
+          <StudyScreen vocab={vocab} onVocabChanged={reloadVocab} />
         </View>
       )}
       {tab === 'fav' && (
@@ -120,8 +142,9 @@ function Main(): React.JSX.Element {
           <MyScreen />
         </View>
       )}
-      <BottomDock
+      <TabBar
         active={tab}
+        studyBadge={studyBadge}
         onChange={(next) => {
           if (next === 'curated') setHasVisitedCurated(true)
           setTab(next)
@@ -139,12 +162,14 @@ function ThemedStatusBar(): React.JSX.Element {
 
 export default function App(): React.JSX.Element {
   return (
-    <SafeAreaProvider>
-      <ThemeProvider>
-        <Main />
-        <ThemedStatusBar />
-      </ThemeProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={styles.app}>
+      <SafeAreaProvider>
+        <ThemeProvider>
+          <Main />
+          <ThemedStatusBar />
+        </ThemeProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   )
 }
 

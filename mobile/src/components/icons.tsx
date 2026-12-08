@@ -1,5 +1,5 @@
 import React from 'react'
-import Svg, { Circle, Path, Polygon, Polyline, Rect } from 'react-native-svg'
+import Svg, { Path, Polygon, Polyline, Rect } from 'react-native-svg'
 
 interface IconProps {
   size?: number
@@ -40,62 +40,6 @@ export function XIcon({ size = 16, color }: IconProps): React.JSX.Element {
       strokeLinejoin="round"
     >
       <Path d="M18 6L6 18M6 6l12 12" />
-    </Svg>
-  )
-}
-
-/** feather moon：夜间模式 */
-export function MoonIcon({ size = 16, color }: IconProps): React.JSX.Element {
-  return (
-    <Svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke={color}
-      strokeWidth={1.9}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <Path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-    </Svg>
-  )
-}
-
-/** feather sun：日间模式（圆 + 8 条光线） */
-export function SunIcon({ size = 16, color }: IconProps): React.JSX.Element {
-  return (
-    <Svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke={color}
-      strokeWidth={1.9}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <Circle cx={12} cy={12} r={5} />
-      <Path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
-    </Svg>
-  )
-}
-
-/** feather user：人形（圆头 + 双肩弧线），「我的」tab 用 */
-export function UserIcon({ size = 18, color }: IconProps): React.JSX.Element {
-  return (
-    <Svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke={color}
-      strokeWidth={1.9}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <Path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-      <Circle cx={12} cy={7} r={4} />
     </Svg>
   )
 }

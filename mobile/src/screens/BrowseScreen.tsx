@@ -1,6 +1,6 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { Alert, Animated, AppState, Easing, Linking, PanResponder, PermissionsAndroid, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
-import { WebView, WebViewMessageEvent } from 'react-native-webview'
+import { WebView, WebViewMessageEvent, WebViewNavigation } from 'react-native-webview'
 import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes'
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake'
 import Svg, { Polygon, Polyline } from 'react-native-svg'
@@ -40,17 +40,31 @@ export interface OpenVideoRequest {
   nonce: number
 }
 
+/** 给外层（返回键）用的方法 */
+export interface BrowseHandle {
+  /** 网页后退一页 */
+  goBack(): void
+}
+
 interface Props {
   vocab: VocabItem[]
   onVocabChanged: () => void
   /** 外部请求打开的视频（精选/收藏页联动）；消费后回调清空 */
   openRequest?: OpenVideoRequest | null
   onVideoHandled?: () => void
+  /** 网页能否后退（来自 WebView 导航状态），供返回键判断 */
+  onCanGoBackChange?: (can: boolean) => void
+  ref?: React.Ref<BrowseHandle>
 }
 
 /** 竖屏浏览页：上部 WebView 播放视频，下部滚动字幕（点词翻译、点行 seek） */
-export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVideoHandled }: Props): React.JSX.Element {
+export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVideoHandled, onCanGoBackChange, ref }: Props): React.JSX.Element {
   const wvRef = useRef<WebView>(null)
+  useImperativeHandle(ref, () => ({ goBack: () => wvRef.current?.goBack() }), [])
+  const onNavigationStateChange = useCallback(
+    (nav: WebViewNavigation): void => onCanGoBackChange?.(nav.canGoBack),
+    [onCanGoBackChange]
+  )
   // 受控 source：只在需要换页时改；WebView 内部导航不会回写这里，所以另用 urlRef 判断是否过期
   const [url, setUrlState] = useState(HOME)
   const urlRef = useRef(HOME)
@@ -505,6 +519,7 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
           originWhitelist={['https://*']}
           thirdPartyCookiesEnabled
           onShouldStartLoadWithRequest={onShouldStart}
+          onNavigationStateChange={onNavigationStateChange}
           injectedJavaScriptBeforeContentLoaded={VISIBILITY_SPOOF}
           injectedJavaScript={PROBE_SCRIPT}
           onMessage={onMessage}

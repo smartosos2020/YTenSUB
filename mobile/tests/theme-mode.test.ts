@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseStoredMode, resolveDark } from '../src/lib/theme-mode'
+import { loadStoredMode, parseStoredMode, resolveDark } from '../src/lib/theme-mode'
 
 describe('parseStoredMode 读取存储的主题', () => {
   it('空值与未知值回到跟随系统', () => {
@@ -23,5 +23,16 @@ describe('resolveDark 解析实际明暗', () => {
   it('固定模式忽略系统值', () => {
     expect(resolveDark('light', 'dark')).toBe(false)
     expect(resolveDark('dark', 'light')).toBe(true)
+  })
+})
+
+describe('loadStoredMode 启动时读取主题', () => {
+  it('读到的值按 parseStoredMode 解析', async () => {
+    expect(await loadStoredMode(async () => 'light')).toBe('light')
+    expect(await loadStoredMode(async () => 'dark')).toBe('dark')
+    expect(await loadStoredMode(async () => null)).toBe('system')
+  })
+  it('读取失败按跟随系统', async () => {
+    expect(await loadStoredMode(() => Promise.reject(new Error('io')))).toBe('system')
   })
 })
