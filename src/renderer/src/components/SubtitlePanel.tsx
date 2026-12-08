@@ -2,7 +2,6 @@ import { memo, useCallback, useEffect, useRef, type JSX } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Cue, findActiveCueIndex } from '../../../shared/captions'
 import WordSpans from './WordSpans'
-import RepeatIcon from './icons/RepeatIcon'
 import DownloadIcon from './icons/DownloadIcon'
 
 export interface WordSelection {
@@ -33,9 +32,6 @@ interface Props {
   /** 已加入生词本的单词（小写），字幕中橙色高亮 */
   knownWords: ReadonlySet<string>
   savedTranslations: ReadonlyMap<string, string>
-  /** 单句循环 */
-  looping: boolean
-  onLoopChange: (v: boolean) => void
   /** 中文轨时间微调（仅存在原生中文轨时展示） */
   hasZhNative: boolean
   zhOffset: number
@@ -92,14 +88,12 @@ const CueRow = memo(function CueRow({
   )
 })
 
-/** 列表顶部工具条：中文字幕开关 / 中文轨时间微调 / 单句循环 / 导出字幕 */
+/** 列表顶部工具条：中文字幕开关 / 中文轨时间微调 / 导出字幕（单句循环在切句条） */
 function ZhToolbar({
   showZh,
   disabled,
   loading,
   onChange,
-  looping,
-  onLoopChange,
   hasZhNative,
   zhOffset,
   onZhOffset,
@@ -109,8 +103,6 @@ function ZhToolbar({
   disabled: boolean
   loading: boolean
   onChange: (v: boolean) => void
-  looping: boolean
-  onLoopChange: (v: boolean) => void
   hasZhNative: boolean
   zhOffset: number
   onZhOffset: (delta: number) => void
@@ -144,13 +136,6 @@ function ZhToolbar({
           </button>
         </span>
       )}
-      <button
-        className={looping ? 'icon-btn looping' : 'icon-btn'}
-        title={looping ? '关闭单句循环' : '单句循环当前字幕'}
-        onClick={() => onLoopChange(!looping)}
-      >
-        <RepeatIcon />
-      </button>
       <button className="icon-btn" title="导出双语字幕（SRT）" disabled={disabled} onClick={onExport}>
         <DownloadIcon />
       </button>
@@ -173,8 +158,6 @@ function SubtitlePanel({
   onShowZhChange,
   knownWords,
   savedTranslations,
-  looping,
-  onLoopChange,
   hasZhNative,
   zhOffset,
   onZhOffset,
@@ -246,8 +229,6 @@ function SubtitlePanel({
         disabled={cues.length === 0}
         loading={zhLoading}
         onChange={onShowZhChange}
-        looping={looping}
-        onLoopChange={onLoopChange}
         hasZhNative={hasZhNative}
         zhOffset={zhOffset}
         onZhOffset={onZhOffset}

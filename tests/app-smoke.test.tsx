@@ -195,6 +195,24 @@ describe('App 冒烟', () => {
     view.unmount()
   })
 
+  it('浏览页按 R 切换单句循环；焦点在地址栏时按 r 不触发', async () => {
+    const view = render(<MantineProvider><App /></MantineProvider>)
+    await act(async () => { await Promise.resolve() })
+    const loop = view.getByRole('button', { name: '单句循环当前字幕' })
+    expect(loop.getAttribute('aria-pressed')).toBe('false')
+
+    const address = view.getByLabelText('地址栏') as HTMLInputElement
+    address.focus()
+    fireEvent.keyDown(address, { key: 'r' })
+    expect(loop.getAttribute('aria-pressed')).toBe('false')
+    address.blur()
+
+    fireEvent.keyDown(document.body, { key: 'r' })
+    expect(loop.getAttribute('aria-pressed')).toBe('true')
+    expect(loop.getAttribute('aria-label')).toBe('关闭单句循环')
+    view.unmount()
+  })
+
   it('同一视频再次从收藏打开：webview 重新加载该视频，且不重挂载（保留 webview 历史）', async () => {
     const favA = {
       videoId: 'AAAAAAAAAAA', title: 'Video A', channel: 'Ch', thumbnail: '',

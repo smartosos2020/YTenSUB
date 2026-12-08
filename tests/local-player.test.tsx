@@ -168,6 +168,25 @@ describe('本地播放器交互', () => {
     expect(video.paused).toBe(false)
   })
 
+  it('Esc 关闭点词打开的查词卡', async () => {
+    const { container, word } = await openPlayer()
+    fireEvent.click(word)
+    expect(container.querySelector('.translate-popup')).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(container.querySelector('.translate-popup')).toBeNull()
+  })
+
+  it('快捷键：S 慢放，Space 播放 / 暂停；焦点在 video 上时 Space 交给原生控件', async () => {
+    const { video, play, pause } = await openPlayer()
+    fireEvent.keyDown(document.body, { key: 's' })
+    expect(video.playbackRate).toBe(0.75)
+    fireEvent.keyDown(document.body, { key: ' ' })
+    expect(pause).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(video, { key: ' ' })
+    expect(pause).toHaveBeenCalledTimes(1)
+    expect(play).not.toHaveBeenCalled()
+  })
+
   it('关闭悬停翻译设置时，只暂停字幕，不自动查询单词', async () => {
     apiMock.settingsGet.mockResolvedValue({ ...DEFAULT_SETTINGS, hoverTranslate: false })
     const { container, word } = await openPlayer()

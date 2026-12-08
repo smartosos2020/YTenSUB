@@ -9,6 +9,8 @@ import { fetchProCues } from '../../../shared/auth-api'
 import { loadAvailableCaptions } from '../../../shared/caption-loader'
 import { CaptionPosition, CaptionTexture, Favorite, Theme, VocabItem } from '../../../shared/types'
 import { countOccurrences } from '../../../shared/word-tags'
+import type { PlayerPort } from '../../../shared/sentence-nav'
+import { rateScript } from '../../../shared/player-scripts'
 import { toKnownLemmas, findSavedByLemma, lemmatize, useLemmaVersion } from '../lemma'
 import { browseUrlFromParams, readOpenVideoNonce } from '../lib/open-video'
 import { publishBrowseBar, publishSide, registerBrowseActions, registerSideToggle } from '../lib/browse-bridge'
@@ -20,7 +22,10 @@ import { useGuestTheme } from '../hooks/useGuestTheme'
 import { useZhSubtitles } from '../hooks/useZhSubtitles'
 import { useAppFullscreen } from '../hooks/useAppFullscreen'
 import { useBackForwardNav } from '../hooks/useBackForwardNav'
+import { useSentenceControls } from '../hooks/useSentenceControls'
+import { useWatchShortcuts } from '../hooks/useWatchShortcuts'
 import SubtitlePanel, { WordSelection } from '../components/SubtitlePanel'
+import { SentenceBar } from '../components/watch/SentenceBar'
 import FavoritesTab from '../components/FavoritesTab'
 import CaptionOverlay from '../components/CaptionOverlay'
 import { normalizeCaptionPosition } from '../lib/caption-position'
@@ -39,15 +44,23 @@ interface VideoInfo {
 }
 
 interface HostMessage {
-  kind: 'page' | 'time' | 'guest-mousedown' | 'esc' | 'word'
+  kind: 'page' | 'time' | 'guest-mousedown' | 'esc' | 'word' | 'key'
   videoId?: string | null
   url?: string
   time?: number
+  /** time 消息附带的播放倍速与暂停状态 */
+  rate?: number
+  paused?: boolean
+  /** key：webview 聚焦时转发的快捷键（小写 r / s） */
+  key?: string
   /** guest 划词：选中文本、语境（所在块文本）、guest 视口坐标 */
   text?: string
   sentence?: string
   rect?: { x: number; y: number; width: number; height: number }
 }
+
+const TOGGLE_PLAY_SCRIPT =
+  '(() => { const v = document.querySelector("video"); if (v) { if (v.paused) void v.play(); else v.pause() } })()'
 
 function toUrl(input: string): string {
   const s = input.trim()
@@ -432,12 +445,20 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
     )
   }, [])
 
-  // 单句循环与快捷键需要最新值：用 ref 镜像（timeRef/cuesRef 在上方声明），避免事件回调闭包过期
-  const [looping, setLooping] = useState(false)
-  const loopRef = useRef(false)
-  useEffect(() => {
-    loopRef.current = looping
-  }, [looping])
+  // 切句、单句循环、倍速与播放 / 暂停：共用的句子控制器，guest 时钟经 onTick 驱动循环回跳
+  const port: PlayerPort = {
+    seek,
+    togglePlay: () => {
+      wvRef.current?.executeJavaScript(TOGGLE_PLAY_SCRIPT).catch(() => {})
+    },
+    setRate: (rate) => {
+      wvRef.current?.executeJavaScript(rateScript(rate)).catch(() => {})
+    }
+  }
+  const controls = useSentenceControls(cues, port)
+  const { onTick, newVideo, toggleLoop, toggleSlow, seekTo } = controls
+  // 上一次 page 消息的视频：换视频时控制器关循环、倍速回到 1×
+  const pageVideoIdRef = useRef<string | null | undefined>(undefined)
 
   /** 按当前时钟重算当前句；只有序号变化才 setState（页面隐藏时不算，回到页面再补算） */
   const syncActiveIdx = useCallback((): void => {
@@ -506,7 +527,8 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
     (start: number, dur: number): void => {
       const wv = wvRef.current
       if (!wv) return
-      seek(start)
+      // 经控制器跳转：单句循环开着时随之改循环这一句，不会被拉回原来那句
+      seekTo(start)
       if (segmentTimerRef.current) window.clearTimeout(segmentTimerRef.current)
       segmentTimerRef.current = window.setTimeout(() => {
         segmentTimerRef.current = null
@@ -515,7 +537,7 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
           .catch(() => {})
       }, Math.max(0.3, dur) * 1000)
     },
-    [seek]
+    [seekTo]
   )
 
   const stopSegment = useCallback((): void => {
@@ -556,6 +578,11 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
       if (msg.kind === 'page') {
         if (msg.url) setAddressInput(msg.url)
         applyGuestTheme(themeRef.current) // SPA 导航后重新断言主题
+        const pageVideoId = msg.videoId ?? null
+        if (pageVideoId !== pageVideoIdRef.current) {
+          pageVideoIdRef.current = pageVideoId
+          newVideo()
+        }
         if (msg.videoId) {
           void extract(wv, msg.videoId)
           // 跟读页请求的原声片段：等的就是这个视频，加载完成后补播
@@ -574,15 +601,17 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
         timeRef.current = msg.time
         // 只在换句时重渲染；浏览页隐藏（display:none）时不触发渲染，切回时补算
         if (isActiveRef.current) syncActiveIdx()
-        // 单句循环：越过当前句结尾就跳回句首重播
-        if (loopRef.current) {
-          const cs = cuesRef.current
-          const idx = findActiveCueIndex(cs, msg.time)
-          if (idx >= 0) {
-            const c = cs[idx]
-            if (msg.time > c.start + Math.max(c.dur, 0.4) + 0.15) seek(c.start)
-          }
-        }
+        // 句子控制器：单句循环回跳、句子进度、倍速与播放状态（页面隐藏时循环照常生效）
+        onTick({
+          time: msg.time,
+          rate: typeof msg.rate === 'number' ? msg.rate : undefined,
+          paused: typeof msg.paused === 'boolean' ? msg.paused : undefined
+        })
+      } else if (msg.kind === 'key') {
+        // webview 聚焦时 R / S 只进 guest，由 preload 转发回来（仅浏览页激活时响应）
+        if (!isActiveRef.current) return
+        if (msg.key === 'r') toggleLoop()
+        else if (msg.key === 's') toggleSlow()
       } else if (msg.kind === 'guest-mousedown') {
         closeSelection()
       } else if (msg.kind === 'esc') {
@@ -659,10 +688,13 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
     applyGuestTheme,
     themeRef,
     fsIgnoreLeaveRef,
-    seek,
     playSegmentNow,
     syncActiveIdx,
-    loadInWebview
+    loadInWebview,
+    onTick,
+    newVideo,
+    toggleLoop,
+    toggleSlow
   ])
 
   // Escape：先关翻译弹窗，其次退出应用级全屏（仅浏览页激活时响应）
@@ -676,40 +708,20 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [handleEscape])
 
-  // 播控快捷键（宿主侧）：空格播放/暂停，←/→ 快退快进 5s，↑/↓ 跳上/下一句字幕。
-  // 仅浏览页激活时生效；webview 聚焦时按键进 guest，输入框/按钮聚焦时不劫持
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (!isActiveRef.current) return
-      const t = e.target as HTMLElement
-      if (t.closest('input, textarea, select, button, [contenteditable="true"]')) return
-      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
-      if (e.key === ' ') {
-        e.preventDefault()
-        wvRef.current
-          ?.executeJavaScript(
-            '(() => { const v = document.querySelector("video"); if (v) { if (v.paused) void v.play(); else v.pause() } })()'
-          )
-          .catch(() => {})
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault()
-        seek(Math.max(0, timeRef.current - 5))
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault()
-        seek(timeRef.current + 5)
-      } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-        e.preventDefault()
-        const cs = cuesRef.current
-        if (cs.length === 0) return
-        const idx = findActiveCueIndex(cs, timeRef.current)
-        const step = e.key === 'ArrowDown' ? 1 : -1
-        const next = Math.min(cs.length - 1, Math.max(0, (idx < 0 ? 0 : idx) + step))
-        seek(cs[next].start)
-      }
+  // 播控快捷键（宿主侧）：Space 播放/暂停，←/→ 快退快进 5s，↑/↓ 上/下一句，R 单句循环，S 慢放。
+  // 仅浏览页激活时生效；webview 聚焦时按键进 guest（R / S 由 preload 转发），输入框/按钮聚焦时不劫持
+  useWatchShortcuts({
+    active: isActive,
+    handlers: {
+      'toggle-play': controls.togglePlay,
+      'back-5': () => seek(Math.max(0, timeRef.current - 5)),
+      'forward-5': () => seek(timeRef.current + 5),
+      prev: controls.prev,
+      next: controls.next,
+      'toggle-loop': toggleLoop,
+      'toggle-slow': toggleSlow
     }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [seek])
+  })
 
   /** 导出双语字幕（SRT）：英文行 + 当前中文行（如有）。引用稳定，字幕面板 memo 才有效 */
   const videoTitle = video?.title
@@ -840,7 +852,7 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
                 windowed
                 activeIdx={safeActiveIdx}
                 hasCaptions={hasCaptions}
-                onSeek={seek}
+                onSeek={seekTo}
                 onWordSelect={openSelection}
                 onWordHover={hoverTranslate ? hoverWord : undefined}
                 showZh={showZh}
@@ -849,8 +861,6 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
                 onShowZhChange={toggleZh}
                 knownWords={vocabWords}
                 savedTranslations={savedTranslations}
-                looping={looping}
-                onLoopChange={setLooping}
                 hasZhNative={hasZhNative}
                 zhOffset={zhOffset}
                 onZhOffset={adjustZhOffset}
@@ -859,6 +869,8 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
             ) : (
               <FavoritesTab />
             )}
+            {/* 切句条：固定在右栏底部，字幕 / 收藏两个页签共用 */}
+            <SentenceBar controls={controls} disabled={cues.length === 0} />
           </div>
         </div>
       </div>

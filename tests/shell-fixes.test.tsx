@@ -29,7 +29,7 @@ describe('stale activeIdx after cues are cleared', () => {
           <SubtitlePanel cues={list} windowed activeIdx={5} hasCaptions onSeek={noop}
             onWordSelect={noop} showZh={false} zhLines={null} zhLoading={false}
             onShowZhChange={noop} knownWords={new Set()} savedTranslations={new Map()}
-            looping={false} onLoopChange={noop} hasZhNative={false} zhOffset={0}
+            hasZhNative={false} zhOffset={0}
             onZhOffset={noop} onExport={noop} />
         )
       ).not.toThrow()

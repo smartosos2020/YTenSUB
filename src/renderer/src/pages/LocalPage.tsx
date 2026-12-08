@@ -12,10 +12,10 @@ import { Button, TextInput } from '@mantine/core'
 import { formatSubtitleGloss } from '../../../shared/subtitle-gloss'
 import {
   Cue,
-  findActiveCueIndex,
   parseExternalSubtitle,
   toBilingualSrt
 } from '../../../shared/captions'
+import type { PlayerPort } from '../../../shared/sentence-nav'
 import type { LocalVideoFile, OnlineSubtitleCandidate } from '../../../shared/local-media'
 import { formatSubtitleSearchQuery } from '../../../shared/local-media'
 import type { CaptionPosition, CaptionTexture, VocabItem } from '../../../shared/types'
@@ -27,6 +27,7 @@ import { mapsEqual, setsEqual, useStableByContent } from '../lib/stable'
 import CaptionOverlay from '../components/CaptionOverlay'
 import { normalizeCaptionPosition } from '../lib/caption-position'
 import SubtitlePanel, { WordSelection } from '../components/SubtitlePanel'
+import { SentenceBar } from '../components/watch/SentenceBar'
 import TranslatePopup from '../components/TranslatePopup'
 import LocalPlaylist from '../components/LocalPlaylist'
 import PlayerIconButton from '../components/PlayerIconButton'
@@ -38,6 +39,8 @@ import { publishSide, registerSideToggle } from '../lib/browse-bridge'
 import { useSidePanel } from '../hooks/useSidePanel'
 import { useZhSubtitles } from '../hooks/useZhSubtitles'
 import { useLocalAudioFallback } from '../hooks/useLocalAudioFallback'
+import { useSentenceControls } from '../hooks/useSentenceControls'
+import { useWatchShortcuts } from '../hooks/useWatchShortcuts'
 
 function errorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error)
@@ -67,7 +70,6 @@ export default function LocalPage({ isActive = true, openRequest }: {
   const hoverCloseTimerRef = useRef<number | null>(null)
   const videoClickTimerRef = useRef<number | null>(null)
   const clickPlaybackRef = useRef<{ video: HTMLVideoElement; paused: boolean } | null>(null)
-  const lastLoopCueRef = useRef(-1)
   const pendingSeekRef = useRef<number | null>(null)
   const currentMediaRef = useRef<LocalVideoFile | null>(null)
   const videoOpenRequestRef = useRef(0)
@@ -101,7 +103,6 @@ export default function LocalPage({ isActive = true, openRequest }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [cues, selection?.text]
   )
-  const [looping, setLooping] = useState(false)
   const [vocabList, setVocabList] = useState<VocabItem[]>([])
   const [captionOpacity, setCaptionOpacity] = useState(0.72)
   const [showCaptions, setShowCaptions] = useState(true)
@@ -149,6 +150,46 @@ export default function LocalPage({ isActive = true, openRequest }: {
     zhOffset,
     adjustZhOffset
   } = useZhSubtitles(shiftedCues)
+
+  // 视频还没加载（未开始播放）时先开始播放，加载后再跳
+  const seek = useCallback((nextTime: number): void => {
+    const target = Math.max(0, nextTime)
+    const video = videoRef.current
+    if (!video || video.readyState === 0) {
+      pendingSeekRef.current = target
+      setPlaybackRequested(true)
+      return
+    }
+    video.currentTime = target
+    setTime(video.currentTime)
+  }, [])
+
+  // 切句、单句循环、倍速与播放 / 暂停：与观看页共用的句子控制器，<video> 事件经 onTick 驱动
+  const port: PlayerPort = {
+    seek,
+    togglePlay: () => {
+      const video = videoRef.current
+      // 未开始播放：等同点"开始播放"
+      if (!video) {
+        if (currentMediaRef.current) setPlaybackRequested(true)
+        return
+      }
+      // 用户亲手切换（同单击画面）：取消悬停取词 / 查词卡挂起的自动恢复
+      hoverPausedRef.current = false
+      resumeOnCloseRef.current = false
+      if (video.paused) void video.play().catch(() => {})
+      else video.pause()
+    },
+    setRate: (rate) => {
+      if (videoRef.current) videoRef.current.playbackRate = rate
+    }
+  }
+  const controls = useSentenceControls(shiftedCues, port)
+  const { onTick, newVideo } = controls
+  // 还没有 <video> 时切句条显示"播放"（控制器默认按在播处理）
+  useEffect(() => {
+    onTick({ time: 0, paused: true })
+  }, [onTick])
 
   useEffect(() => {
     const videoRequests = videoOpenRequestRef
@@ -228,7 +269,6 @@ export default function LocalPage({ isActive = true, openRequest }: {
       return false
     }
     setCues(parsed)
-    lastLoopCueRef.current = -1
     setSubtitleName(fileName)
     setSubtitleOffset(0)
     resetZh()
@@ -304,8 +344,10 @@ export default function LocalPage({ isActive = true, openRequest }: {
     setSearching(false)
     setDownloadingId(null)
     setPlaybackRequested(autoplay)
-    lastLoopCueRef.current = -1
     pendingSeekRef.current = null
+    // 新视频：关单句循环、倍速回到 1×；还没开始播放，<video> 的 play 事件会再报告播放状态
+    newVideo()
+    onTick({ time: 0, paused: true })
     hoverPausedRef.current = false
     resumeOnCloseRef.current = false
     setSelection(null)
@@ -326,7 +368,7 @@ export default function LocalPage({ isActive = true, openRequest }: {
     setStatus(settings.openSubtitlesApiKey
       ? '未发现同名字幕；点击“在线找英文字幕”可手动搜索'
       : '未发现同名字幕；可选择本地字幕，或在设置中填写 OpenSubtitles API Key')
-  }, [cancelHoverClose, cancelVideoClick, applySubtitle, resetZh])
+  }, [cancelHoverClose, cancelVideoClick, applySubtitle, resetZh, newVideo, onTick])
 
   useEffect(() => {
     const request = openRequest
@@ -366,18 +408,6 @@ export default function LocalPage({ isActive = true, openRequest }: {
     if (picked) applySubtitle(picked.fileName, picked.text)
   }
 
-  const seek = useCallback((nextTime: number): void => {
-    const target = Math.max(0, nextTime)
-    const video = videoRef.current
-    if (!video || video.readyState === 0) {
-      pendingSeekRef.current = target
-      setPlaybackRequested(true)
-      return
-    }
-    video.currentTime = target
-    setTime(video.currentTime)
-  }, [])
-
   const openSelection = useCallback((next: WordSelection): void => {
     if (!activeRef.current) return
     cancelHoverClose()
@@ -413,6 +443,15 @@ export default function LocalPage({ isActive = true, openRequest }: {
       void videoRef.current?.play().catch(() => {})
     }
   }, [cancelHoverClose])
+
+  // Esc：有查词卡时关闭（仅本页激活时）；全屏交给原生 Esc
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape' && activeRef.current && popupOpenRef.current) closeSelection()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [closeSelection])
 
   // 原生控制条自行处理点击；画面单击与双击全屏分别处理。
   const isVideoPicture = (event: MouseEvent<HTMLVideoElement>): boolean => {
@@ -495,19 +534,31 @@ export default function LocalPage({ isActive = true, openRequest }: {
     void videoRef.current?.play().catch(() => {})
   }
 
+  /** <video> 的时钟、倍速与播放状态 → 字幕时间与句子控制器（单句循环回跳在控制器里） */
   const updateTime = (): void => {
     const video = videoRef.current
     if (!video) return
-    const current = video.currentTime
-    setTime(current)
-    const active = findActiveCueIndex(shiftedCues, current)
-    if (active >= 0) lastLoopCueRef.current = active
-    if (!looping || lastLoopCueRef.current < 0) return
-    const cue = shiftedCues[lastLoopCueRef.current]
-    if (cue && current >= cue.start + cue.dur - 0.08 && current <= cue.start + cue.dur + 0.5) {
-      video.currentTime = cue.start
-    }
+    setTime(video.currentTime)
+    onTick({ time: video.currentTime, rate: video.playbackRate, paused: video.paused })
   }
+
+  // 快捷键与观看页相同；焦点在 <video> 上时 Space、←、→ 交给原生控件
+  useWatchShortcuts({
+    active: isActive,
+    handlers: {
+      'toggle-play': controls.togglePlay,
+      'back-5': () => {
+        if (videoRef.current) seek(videoRef.current.currentTime - 5)
+      },
+      'forward-5': () => {
+        if (videoRef.current) seek(videoRef.current.currentTime + 5)
+      },
+      prev: controls.prev,
+      next: controls.next,
+      'toggle-loop': controls.toggleLoop,
+      'toggle-slow': controls.toggleSlow
+    }
+  })
 
   const adjustEnglishOffset = (delta: number): void => {
     setSubtitleOffset((value) => Math.min(10, Math.max(-10, Math.round((value + delta) * 10) / 10)))
@@ -600,9 +651,12 @@ export default function LocalPage({ isActive = true, openRequest }: {
                 }}
                 onTimeUpdate={updateTime}
                 onSeeked={updateTime}
+                onRateChange={updateTime}
                 onPlay={(event) => {
                   if (!activeRef.current) event.currentTarget.pause()
+                  updateTime()
                 }}
+                onPause={updateTime}
                 onMouseDown={onVideoMouseDown}
                 onClick={onVideoClick}
                 onDoubleClick={(event) => {
@@ -803,7 +857,7 @@ export default function LocalPage({ isActive = true, openRequest }: {
                 windowed
                 time={time}
                 hasCaptions={!!media}
-                onSeek={seek}
+                onSeek={controls.seekTo}
                 onWordSelect={openSelection}
                 onWordHover={hoverTranslate ? hoverWord : undefined}
                 showZh={showZh}
@@ -812,8 +866,6 @@ export default function LocalPage({ isActive = true, openRequest }: {
                 onShowZhChange={toggleZh}
                 knownWords={knownWords}
                 savedTranslations={savedTranslations}
-                looping={looping}
-                onLoopChange={setLooping}
                 hasZhNative={hasZhNative}
                 zhOffset={zhOffset}
                 onZhOffset={adjustZhOffset}
@@ -833,6 +885,8 @@ export default function LocalPage({ isActive = true, openRequest }: {
                 }}
               />
             </div>
+            {/* 切句条：固定在右栏底部，字幕 / 播放列表两个页签共用 */}
+            <SentenceBar controls={controls} disabled={shiftedCues.length === 0} />
           </div>
         </aside>
       </div>

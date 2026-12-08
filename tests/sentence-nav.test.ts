@@ -149,6 +149,16 @@ describe('createSentenceController', () => {
     expect(c.getState().rate).toBe(1.25)
     expect(port.setRate).not.toHaveBeenCalledWith(1)
   })
+  it('user rate after newVideo is kept when the port reports it synchronously', () => {
+    // 本地 <video>：设置 playbackRate 时 ratechange 可能在 setRate 里同步回调 onTick
+    const port = { seek: vi.fn(), togglePlay: vi.fn(), setRate: vi.fn((rate: number) => c.onTick({ time: 1, rate })) }
+    const c = createSentenceController(port)
+    c.setCues(cues)
+    c.newVideo()
+    c.setRate(0.75)
+    expect(port.setRate).toHaveBeenCalledTimes(1)
+    expect(c.getState().rate).toBe(0.75)
+  })
   it('newVideo then a tick already at rate 1 just adopts 1', () => {
     const { port, c } = makeController()
     c.newVideo()

@@ -145,8 +145,9 @@ export function createSentenceController(port: PlayerPort): SentenceController {
   }
 
   function rateTo(r: number): void {
-    port.setRate(r)
+    // 先取消待定的换片重置：播放器可能在 setRate 里同步回报新倍速（本地 <video> 的 ratechange）
     pendingReset = false
+    port.setRate(r)
     commit({ rate: r })
   }
 

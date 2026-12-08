@@ -7,6 +7,7 @@
  * （preload 运行在隔离世界，读不到 window.ytInitialPlayerResponse）。
  */
 import { ipcRenderer } from 'electron'
+import { TEXT_ENTRY_SELECTOR } from '../shared/watch-shortcuts'
 
 // 地址栏允许打开任意页面：preload 逻辑只在 YouTube 上运行，其他站点直接退出
 if (location.hostname === 'www.youtube.com' || location.hostname.endsWith('.youtube.com')) {
@@ -38,7 +39,8 @@ function main(): void {
     check()
     if (lastKey?.startsWith('watch:')) {
       const v = document.querySelector('video')
-      send({ kind: 'time', time: v ? v.currentTime : 0 })
+      // 倍速与暂停状态随时钟一起上报：宿主切句条据此显示倍速与播放 / 暂停
+      send({ kind: 'time', time: v ? v.currentTime : 0, rate: v?.playbackRate, paused: v?.paused })
     }
   }, 300)
 
@@ -54,6 +56,22 @@ function main(): void {
     'keydown',
     (e) => {
       if (e.key === 'Escape') send({ kind: 'esc' })
+    },
+    true
+  )
+
+  // webview 获得焦点时 R（单句循环）/ S（慢放）也只进 guest：转发给宿主。
+  // 在搜索框、评论框等输入处打字时不转发；不阻止默认行为
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+      const key = e.key.toLowerCase()
+      if (key !== 'r' && key !== 's') return
+      // 焦点在 shadow DOM 里的输入框时 e.target 会被重定向成宿主元素：取事件路径上最里层的节点
+      const target = e.composedPath()[0] ?? e.target
+      if (target instanceof Element && target.closest(TEXT_ENTRY_SELECTOR)) return
+      send({ kind: 'key', key })
     },
     true
   )
