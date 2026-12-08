@@ -197,6 +197,56 @@ npm run pipeline:runner:start    # 启动供管理后台远程触发的本机执
 
 服务端数据库初始化、旧 KV 数据迁移、历史卡密核对和运维说明见 [server/README.md](server/README.md)。
 
+## 发版流程
+
+维护者在本机发版，需先按[官方发布配置](#官方发布配置)准备好 `.env.release.local`：发布地址 `YTENSUB_API_URL`、`YTENSUB_UPDATE_URL`，以及上传桌面安装包用的 R2 凭据（`R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`、`R2_BUCKET`）。
+
+### 版本号
+
+每端只改一处，其余由发版脚本在构建前同步：
+
+| 端 | 手动修改 | 发版脚本自动同步 |
+| --- | --- | --- |
+| 桌面端 | 根目录 `package.json` 的 `version` | `package-lock.json`（顶层和 `packages[""]`） |
+| Android | `mobile/app.json` 的 `expo.version` 和 `expo.android.versionCode` | `mobile/package.json`、`mobile/package-lock.json`，以及不进 Git 的原生工程 `mobile/android/app/build.gradle` |
+
+Android 的 `versionCode` 每次发版加 1：系统拒绝用更小的 `versionCode` 覆盖安装，相同的 `versionCode` 覆盖安装又不会报错，容易装上旧版本号的包而不自知。
+
+### 桌面端
+
+修改 `package.json` 的 `version` 后，在根目录执行：
+
+```bash
+npm run release
+```
+
+依次完成：
+
+1. `npm run check` 全量检查，有任一项未通过就不会继续打包；
+2. 同步 `package-lock.json` 的版本号，使用发布配置构建安装包，产物在 `dist/`（`YTenSUB Setup <版本>.exe`、`.blockmap` 和 `latest.yml`）；
+3. 上传到 R2 的 `releases/`：带版本号的安装包与 blockmap、`latest.yml`、固定名副本 `YTenSUB-Setup-latest.exe`。上传前校验安装包与 `latest.yml` 一致，拒绝覆盖已发布的同版本；上传后回读公开地址的 `latest.yml` 核对版本号。
+
+输出最后一行应为「回读校验：… 一致」。若看到「R2 未配置 … 跳过上传」，说明 R2 凭据不全，只打了包、没有发布。发布成功后，已安装的桌面端通过应用内更新获取新版。最后提交 `package.json`、`package-lock.json` 并推送。
+
+### Android
+
+需要 Android SDK（设置 `ANDROID_HOME`，或在 `mobile/android/local.properties` 中写 `sdk.dir`）、JDK，以及通过 USB 连接并已授权 adb 的手机。修改 `mobile/app.json` 的版本号后执行：
+
+```bash
+cd mobile
+npm run android:official
+```
+
+脚本先同步版本号，再以发布配置的 `YTENSUB_API_URL` 构建 release 版，并安装到已连接的手机。覆盖安装会保留手机上的数据。若自动安装失败（例如连接了多台设备），可手动覆盖安装构建好的包：
+
+```bash
+adb install -r android/app/build/outputs/apk/release/app-release.apk
+```
+
+不要为了安装而先卸载手机上的应用，卸载会清空本地生词、收藏与学习记录。release 版目前沿用 `mobile/android/app/debug.keystore` 签名，覆盖安装要求签名与已装版本一致；改用正式签名时，已安装的手机需卸载重装，请先在应用内与桌面端同步数据。
+
+最后提交 `mobile/app.json`、`mobile/package.json`、`mobile/package-lock.json` 并推送。
+
 ## 项目结构
 
 ```text
