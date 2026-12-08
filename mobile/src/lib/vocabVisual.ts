@@ -18,7 +18,8 @@ interface CacheEntry extends MobileVocabVisual {
   bytes?: number
   touchedAt: number
   rejected?: string[]
-  failedUntil?: number
+  /** 无图记录：此时间之前不再搜索。旧版本的 failedUntil 把网络失败也记了 7 天，已不再读取 */
+  retryAt?: number
 }
 
 const MANIFEST_KEY = 'ytensub:vocab-visual-cache-v1'
@@ -26,13 +27,20 @@ const CACHE_DIR = `${FileSystem.cacheDirectory ?? ''}vocab-visuals/`
 const CACHE_LIMIT = 10 * 1024 * 1024
 const CACHE_ENTRY_LIMIT = 5000
 const CACHE_KEY_VERSION = 2
+/** 两个来源都确实没有可用图片：7 天内不再搜索 */
 const NEGATIVE_CACHE_MS = 7 * 86_400_000
+/** 搜索请求失败（超时 / 断网 / 非 2xx）：只冷却半小时，之后重新搜索 */
+const FAILURE_RETRY_MS = 30 * 60_000
 /** 图片上限：Content-Length 超过即放弃（下载中途超过也立即取消） */
 const MAX_IMAGE_BYTES = 1024 * 1024
 const SEARCH_TIMEOUT_MS = 10_000
+/** Openverse 匿名搜索未命中其缓存时通常要 15s 左右才返回 */
+const OPENVERSE_TIMEOUT_MS = 20_000
 const DOWNLOAD_TIMEOUT_MS = 15_000
 /** 命中缓存只刷新 touchedAt：合并成一次延迟写，避免每次命中都重写最多 5000 条的清单 */
 const TOUCH_SAVE_DELAY_MS = 5_000
+/** Wikimedia 对 okhttp 默认 UA 一律 403（T400119）：搜索与下载都带上明确的 UA */
+const USER_AGENT = 'YTenSUB/0.1 (vocabulary visual aid)'
 
 /** 移动端只内置含义较稳定、命中率高的常见概念；其余走开放图片搜索。 */
 const EMOJI: Record<string, string> = {
@@ -108,6 +116,14 @@ function saveManifest(manifest: Record<string, CacheEntry>): Promise<void> {
   return run
 }
 
+/** 仅测试用：清空模块级状态（清单缓存、保存队列、延迟保存） */
+export function __resetVocabVisualForTests(): void {
+  manifestPromise = null
+  saveChain = Promise.resolve()
+  if (touchTimer) clearTimeout(touchTimer)
+  touchTimer = null
+}
+
 /** 只是刷新 touchedAt：延迟合并保存（丢了也只影响 LRU 顺序） */
 function scheduleTouchSave(manifest: Record<string, CacheEntry>): void {
   if (touchTimer) return
@@ -118,7 +134,7 @@ function scheduleTouchSave(manifest: Record<string, CacheEntry>): void {
 }
 
 /** 带超时的 JSON 请求（超时覆盖发起请求与读取正文；OkHttp 默认无读超时） */
-async function fetchJson<T>(url: string, init: RequestInit = {}, timeoutMs = SEARCH_TIMEOUT_MS): Promise<{ ok: boolean; body: T | null }> {
+async function fetchJson<T>(url: string, timeoutMs = SEARCH_TIMEOUT_MS): Promise<{ ok: boolean; body: T | null }> {
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<never>((_resolve, reject) => {
@@ -130,7 +146,7 @@ async function fetchJson<T>(url: string, init: RequestInit = {}, timeoutMs = SEA
   try {
     return await Promise.race([
       (async () => {
-        const response = await fetch(url, { ...init, signal: controller.signal })
+        const response = await fetch(url, { headers: { 'User-Agent': USER_AGENT }, signal: controller.signal })
         if (!response.ok) return { ok: false, body: null }
         return { ok: true, body: (await response.json()) as T }
       })(),
@@ -169,7 +185,7 @@ async function download(url: string, key: string): Promise<{ uri: string; fileNa
     // 可取消的下载：响应头里的 Content-Length（首个进度回调即带上）超过 1MB 立即取消；
     // 没有 Content-Length 时按已写入字节数兜底；整体 15s 超时
     let tooLarge = false
-    const task = FileSystem.createDownloadResumable(url, uri, {}, (progress) => {
+    const task = FileSystem.createDownloadResumable(url, uri, { headers: { 'User-Agent': USER_AGENT } }, (progress) => {
       if (tooLarge) return
       if (progress.totalBytesExpectedToWrite > MAX_IMAGE_BYTES || progress.totalBytesWritten > MAX_IMAGE_BYTES) {
         tooLarge = true
@@ -210,7 +226,10 @@ async function download(url: string, key: string): Promise<{ uri: string; fileNa
   }
 }
 
-async function searchOpenverse(query: string): Promise<Array<MobileVocabVisual & { imageUrl: string }>> {
+type Candidate = MobileVocabVisual & { imageUrl: string }
+
+/** 返回 null = 请求失败（稍后重试）；[] = 搜到了但没有可用图片 */
+async function searchOpenverse(query: string): Promise<Candidate[] | null> {
   try {
     const params = new URLSearchParams({
       q: query,
@@ -225,8 +244,8 @@ async function searchOpenverse(query: string): Promise<Array<MobileVocabVisual &
         license?: string; license_version?: string; foreign_landing_url?: string; mature?: boolean
         tags?: Array<{ name?: string }>
       }>
-    }>(`https://api.openverse.org/v1/images/?${params}`)
-    if (!ok || !body) return []
+    }>(`https://api.openverse.org/v1/images/?${params}`, OPENVERSE_TIMEOUT_MS)
+    if (!ok || !body) return null
     return (body.results ?? []).flatMap((image) => {
       const title = String(image.title ?? '').trim()
       const tags = (image.tags ?? []).map((tag) => tag.name ?? '').join(' ')
@@ -243,11 +262,12 @@ async function searchOpenverse(query: string): Promise<Array<MobileVocabVisual &
       }]
     })
   } catch {
-    return []
+    return null
   }
 }
 
-async function searchCommons(query: string): Promise<Array<MobileVocabVisual & { imageUrl: string }>> {
+/** 返回 null = 请求失败（稍后重试）；[] = 搜到了但没有可用图片 */
+async function searchCommons(query: string): Promise<Candidate[] | null> {
   try {
     const params = new URLSearchParams({
       action: 'query', generator: 'search', gsrsearch: query, gsrnamespace: '6', gsrlimit: '10',
@@ -260,10 +280,8 @@ async function searchCommons(query: string): Promise<Array<MobileVocabVisual & {
           extmetadata?: Record<string, { value?: string }>
         }>
       }> }
-    }>(`https://commons.wikimedia.org/w/api.php?${params}`, {
-      headers: { 'Api-User-Agent': 'YTenSUB/0.1 (vocabulary visual aid)' }
-    })
-    if (!ok || !body) return []
+    }>(`https://commons.wikimedia.org/w/api.php?${params}`)
+    if (!ok || !body) return null
     return Object.values(body.query?.pages ?? {}).flatMap((page) => {
       const info = page.imageinfo?.[0]
       const meta = info?.extmetadata ?? {}
@@ -282,7 +300,7 @@ async function searchCommons(query: string): Promise<Array<MobileVocabVisual & {
       }]
     })
   } catch {
-    return []
+    return null
   }
 }
 
@@ -322,7 +340,7 @@ export async function vocabVisualGet(
       current.touchedAt = Date.now()
       scheduleTouchSave(manifest)
       return publicResult(current)
-    } else if (current.failedUntil && current.failedUntil > Date.now()) {
+    } else if (current.retryAt && current.retryAt > Date.now()) {
       return null
     }
   }
@@ -357,38 +375,40 @@ export async function vocabVisualGet(
   const noun = /(?:^|[;；\s])n\./i.test(item.translation) || /名词/.test(item.translation)
   const abstractSuffix = /(?:tion|sion|ness|ity|ment|ance|ence|ship|hood|ism|dom|cy|th)$/i
   const imageable = noun && !abstractSuffix.test(word)
+  let searchFailed = false
   if (imageable) {
-    const openverse = await searchOpenverse(word)
-    for (let pass = 0; pass < 2; pass++) {
-      const candidates = pass === 0 ? openverse : await searchCommons(word)
-      for (const candidate of candidates) {
-        if (rejected.has(`${candidate.source}:${candidate.id}`)) continue
-        const file = await download(candidate.imageUrl, key)
-        if (!file) continue
-        const entry: CacheEntry = {
-          source: candidate.source,
-          id: candidate.id,
-          alt: candidate.alt,
-          creator: candidate.creator,
-          license: candidate.license,
-          sourceUrl: candidate.sourceUrl,
-          uri: file.uri,
-          fileName: file.fileName,
-          bytes: file.bytes,
-          rejected: [...rejected],
-          touchedAt: Date.now()
-        }
-        manifest[key] = entry
-        await enforceLimit(manifest)
-        await saveManifest(manifest)
-        return publicResult(entry)
+    // 两个来源同时搜：Openverse 冷查询要 15s 左右，不能让 Commons 排在它后面再等；候选仍以 Openverse 优先
+    const [openverse, commons] = await Promise.all([searchOpenverse(word), searchCommons(word)])
+    searchFailed = openverse === null || commons === null
+    for (const candidate of [...(openverse ?? []), ...(commons ?? [])]) {
+      if (rejected.has(`${candidate.source}:${candidate.id}`)) continue
+      const file = await download(candidate.imageUrl, key)
+      if (!file) continue
+      const entry: CacheEntry = {
+        source: candidate.source,
+        id: candidate.id,
+        alt: candidate.alt,
+        creator: candidate.creator,
+        license: candidate.license,
+        sourceUrl: candidate.sourceUrl,
+        uri: file.uri,
+        fileName: file.fileName,
+        bytes: file.bytes,
+        rejected: [...rejected],
+        touchedAt: Date.now()
       }
+      manifest[key] = entry
+      await enforceLimit(manifest)
+      await saveManifest(manifest)
+      return publicResult(entry)
     }
   }
 
   manifest[key] = {
     source: 'openverse', id: 'none', alt: item.text,
-    rejected: [...rejected], failedUntil: Date.now() + NEGATIVE_CACHE_MS, touchedAt: Date.now()
+    rejected: [...rejected],
+    retryAt: Date.now() + (searchFailed ? FAILURE_RETRY_MS : NEGATIVE_CACHE_MS),
+    touchedAt: Date.now()
   }
   await enforceLimit(manifest)
   await saveManifest(manifest)

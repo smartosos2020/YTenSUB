@@ -13,11 +13,23 @@ export let cacheDirectory: string | null = DEFAULT_CACHE_DIR
 
 type PathPredicate = ((path: string) => boolean) | null
 
+/** 模拟下载的响应：body 写入目标文件，长度即文件大小 */
+export interface MockDownload {
+  status: number
+  mimeType?: string
+  headers?: Record<string, string>
+  body: string
+}
+
 export const __fs = {
   files,
   failRead: null as PathPredicate,
   failWrite: null as PathPredicate,
   failMove: null as PathPredicate,
+  /** createDownloadResumable 的下载请求记录（url + 请求头） */
+  downloads: [] as Array<{ url: string; headers: Record<string, string> }>,
+  /** 下载处理函数；未设置时下载失败 */
+  onDownload: null as ((url: string) => MockDownload | Promise<MockDownload>) | null,
   reset(): void {
     files.clear()
     dirs.clear()
@@ -26,6 +38,8 @@ export const __fs = {
     __fs.failRead = null
     __fs.failWrite = null
     __fs.failMove = null
+    __fs.downloads = []
+    __fs.onDownload = null
   },
   setDocumentDirectory(dir: string | null): void {
     documentDirectory = dir
@@ -66,6 +80,21 @@ export async function makeDirectoryAsync(uri: string): Promise<void> {
   dirs.add(uri)
 }
 
-export function createDownloadResumable(): never {
-  throw new Error('createDownloadResumable is not available in tests')
+export function createDownloadResumable(
+  url: string,
+  fileUri: string,
+  options: { headers?: Record<string, string> } = {},
+  callback?: (progress: { totalBytesWritten: number; totalBytesExpectedToWrite: number }) => void
+): { downloadAsync: () => Promise<{ uri: string; status: number; headers: Record<string, string>; mimeType: string | null }>; cancelAsync: () => Promise<void> } {
+  return {
+    async downloadAsync() {
+      __fs.downloads.push({ url, headers: options.headers ?? {} })
+      if (!__fs.onDownload) throw new Error(`no download handler for ${url}`)
+      const r = await __fs.onDownload(url)
+      files.set(fileUri, r.body)
+      callback?.({ totalBytesWritten: r.body.length, totalBytesExpectedToWrite: r.body.length })
+      return { uri: fileUri, status: r.status, headers: r.headers ?? {}, mimeType: r.mimeType ?? null }
+    },
+    async cancelAsync() {}
+  }
 }
