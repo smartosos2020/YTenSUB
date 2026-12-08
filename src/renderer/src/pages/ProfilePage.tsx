@@ -1,19 +1,72 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
-import { Button, TextInput } from '@mantine/core'
+import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import { toast } from 'sonner'
+import { Crown, GraduationCap, Loader2, LogOut, Megaphone, RefreshCw, Send } from 'lucide-react'
 import { api } from '../api'
 import { AuthSession, Entitlement, Plan, fetchAnnounce, fetchEntitlement, login, logout as revokeSession, redeemCard, requestCode, submitChannel } from '../../../shared/auth-api'
 import { CachedEntitlement, cacheEntitlement, isPaidPlan, sessionPlan } from '../../../shared/entitlement'
+import { hueOf } from '../../../shared/card-format'
 import { pullPrefsToSettings, schedulePrefsPush } from '../lib/account-sync'
 import { CefrLevel } from '../../../shared/types'
 import PageShell from '../components/PageShell'
 import LevelTestModal from '../components/LevelTestModal'
+import { cn } from '@renderer/lib/utils'
+import { Button } from '../components/ui/button'
+import { Input } from '../components/ui/input'
+import { Skeleton } from '../components/ui/skeleton'
 
 /** 权益档位展示文案 */
 const PLAN_LABEL: Record<Plan, string> = { free: '免费', pro: 'pro', pro_plus: 'pro+' }
 
+const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+/** 分组：标题 + 一句说明 + 内容 */
+function Section({ title, note, children }: { title: string; note: string; children: ReactNode }): JSX.Element {
+  return (
+    <section aria-label={title} className="flex flex-col gap-3">
+      <div className="flex items-baseline gap-2">
+        <h3 className="text-[15px] font-semibold text-fg">{title}</h3>
+        <span className="text-xs text-fg-3">{note}</span>
+      </div>
+      {children}
+    </section>
+  )
+}
+
+/** 标签在上、控件在下的字段 */
+function Field({ label, children }: { label: string; children: ReactNode }): JSX.Element {
+  return (
+    <div className="flex flex-col gap-2 px-4 py-3">
+      <span className="text-[13px] font-medium text-fg">{label}</span>
+      {children}
+    </div>
+  )
+}
+
+function Spinner(): JSX.Element {
+  return <Loader2 className="size-3.5 animate-spin" aria-hidden />
+}
+
+/** 档位药丸：免费灰、pro 强调色、pro+ 金色带皇冠 */
+function PlanBadge({ plan }: { plan: Plan }): JSX.Element {
+  return (
+    <span
+      className={cn(
+        'inline-flex h-5 items-center gap-1 rounded-full px-2 text-xs font-semibold',
+        plan === 'free' && 'bg-hover-2 text-fg-2',
+        plan === 'pro' && 'bg-brand-soft text-brand',
+        plan === 'pro_plus' && 'bg-[#ffd60a]/15 text-[#d4a106]'
+      )}
+    >
+      {plan === 'pro_plus' && <Crown className="size-3" aria-hidden />}
+      {PLAN_LABEL[plan]}
+    </span>
+  )
+}
+
 /**
- * 我的：账号与权益 + 自定义频道订阅（后续订阅/付费区块按同样式追加 settings-group）。
+ * 我的：账号卡 → 会员卡 → 英语水平 → 自定义频道订阅 → 公告。
  * 会话（auth）与权益缓存落库持久化（离线按 graceDays 宽限）；页面展示用内存态 entitlement。
+ * 操作反馈走 Toast（成功 / 失败直接展示 Error.message）。
  */
 export default function ProfilePage(): JSX.Element {
   const [auth, setAuth] = useState<AuthSession | null>(null)
@@ -26,14 +79,11 @@ export default function ProfilePage(): JSX.Element {
   const [cardCode, setCardCode] = useState('')
   const [redeeming, setRedeeming] = useState(false)
   const [entRefreshing, setEntRefreshing] = useState(false)
-  // 账号区操作反馈：ok=true 成功（accent 色），false 失败（红色，直接展示 Error.message）
-  const [authMsg, setAuthMsg] = useState<{ ok: boolean; text: string } | null>(null)
   // 本地权益缓存：在线权益拉不到（离线）时按宽限期算付费功能闸门
   const [cachedEnt, setCachedEnt] = useState<CachedEntitlement | null>(null)
   // 自定义频道订阅（C1，pro 起）
   const [channelHandle, setChannelHandle] = useState('')
   const [channelSubmitting, setChannelSubmitting] = useState(false)
-  const [channelMsg, setChannelMsg] = useState<{ ok: boolean; text: string } | null>(null)
   // 服务端公告（购买卡密指引等，作者管理页可改）：空串 = 不显示
   const [announce, setAnnounce] = useState('')
   // 词汇量定级向导（⑩）弹层开关
@@ -78,7 +128,7 @@ export default function ProfilePage(): JSX.Element {
           })
           .catch((e) => {
             if (current() && aliveRef.current) {
-              setAuthMsg({ ok: false, text: e instanceof Error ? e.message : String(e) })
+              toast.error(errText(e))
             }
           })
       })
@@ -97,17 +147,14 @@ export default function ProfilePage(): JSX.Element {
     const em = authEmail.trim()
     if (!em || codeSending || codeCooldown > 0) return
     setCodeSending(true)
-    setAuthMsg(null)
     try {
       const r = await requestCode(em)
       setCodeCooldown(60)
       // DEV_MODE 下服务端直接回传验证码，联调时免查邮箱
-      setAuthMsg({
-        ok: true,
-        text: r.devCode ? `验证码已发送（开发模式：${r.devCode}）` : '验证码已发送，请查收邮箱'
-      })
+      if (r.devCode) toast.success(`验证码已发送（开发模式：${r.devCode}）`, { duration: 20_000 })
+      else toast.success('验证码已发送，请查收邮箱')
     } catch (e) {
-      setAuthMsg({ ok: false, text: e instanceof Error ? e.message : String(e) })
+      toast.error(errText(e))
     } finally {
       setCodeSending(false)
     }
@@ -119,7 +166,6 @@ export default function ProfilePage(): JSX.Element {
     const code = authCode.trim()
     if (!em || !code || loggingIn) return
     setLoggingIn(true)
-    setAuthMsg(null)
     try {
       const r = await login(em, code)
       sessionGenRef.current++ // 新会话：作废旧会话残留的请求
@@ -129,11 +175,11 @@ export default function ProfilePage(): JSX.Element {
       setAuth(session)
       setEntitlement(r.entitlement)
       setAuthCode('')
-      setAuthMsg({ ok: true, text: '登录成功' })
+      toast.success('登录成功')
       // 远端有同步过的偏好则覆盖本地（静默失败，不影响登录结果）
       await pullPrefsToSettings(r.token)
     } catch (e) {
-      setAuthMsg({ ok: false, text: e instanceof Error ? e.message : String(e) })
+      toast.error(errText(e))
     } finally {
       setLoggingIn(false)
     }
@@ -143,7 +189,6 @@ export default function ProfilePage(): JSX.Element {
   const refreshEnt = async (): Promise<void> => {
     if (!auth || entRefreshing) return
     setEntRefreshing(true)
-    setAuthMsg(null)
     const current = sessionGuard()
     try {
       const r = await fetchEntitlement(auth.token)
@@ -151,9 +196,9 @@ export default function ProfilePage(): JSX.Element {
       await api.entitlementSet(cacheEntitlement(r.entitlement, Date.now()))
       if (!current() || !aliveRef.current) return
       setEntitlement(r.entitlement)
-      setAuthMsg({ ok: true, text: '权益已刷新' })
+      toast.success('权益已刷新')
     } catch (e) {
-      if (current() && aliveRef.current) setAuthMsg({ ok: false, text: e instanceof Error ? e.message : String(e) })
+      if (current() && aliveRef.current) toast.error(errText(e))
     } finally {
       if (aliveRef.current) setEntRefreshing(false)
     }
@@ -164,7 +209,6 @@ export default function ProfilePage(): JSX.Element {
     const code = cardCode.trim()
     if (!auth || !code || redeeming) return
     setRedeeming(true)
-    setAuthMsg(null)
     const current = sessionGuard()
     try {
       const r = await redeemCard(auth.token, code)
@@ -173,9 +217,9 @@ export default function ProfilePage(): JSX.Element {
       if (!aliveRef.current) return
       setEntitlement(r.entitlement)
       setCardCode('')
-      setAuthMsg({ ok: true, text: `兑换成功，当前档位：${PLAN_LABEL[r.entitlement.plan]}` })
+      toast.success(`兑换成功，当前档位：${PLAN_LABEL[r.entitlement.plan]}`)
     } catch (e) {
-      if (current() && aliveRef.current) setAuthMsg({ ok: false, text: e instanceof Error ? e.message : String(e) })
+      if (current() && aliveRef.current) toast.error(errText(e))
     } finally {
       if (aliveRef.current) setRedeeming(false)
     }
@@ -195,7 +239,6 @@ export default function ProfilePage(): JSX.Element {
     setCachedEnt(null)
     setAuthCode('')
     setCardCode('')
-    setAuthMsg(null)
     if (token) void revokeSession(token).catch(() => {})
   }
 
@@ -208,16 +251,12 @@ export default function ProfilePage(): JSX.Element {
     const h = channelHandle.trim()
     if (!auth || !h || channelSubmitting || !canSubmitChannel) return
     setChannelSubmitting(true)
-    setChannelMsg(null)
     try {
       const r = await submitChannel(auth.token, h)
       setChannelHandle('')
-      setChannelMsg({
-        ok: true,
-        text: r.status === 'approved' ? '该频道已在库中' : '已提交，待审核'
-      })
+      toast.success(r.status === 'approved' ? '该频道已在库中' : '已提交，待审核')
     } catch (e) {
-      setChannelMsg({ ok: false, text: e instanceof Error ? e.message : String(e) })
+      toast.error(errText(e))
     } finally {
       setChannelSubmitting(false)
     }
@@ -229,170 +268,202 @@ export default function ProfilePage(): JSX.Element {
     await api.settingsSet({ curatedLevel: lv })
     schedulePrefsPush(lv, s.curatedTags ?? [])
     setLevelTestOpen(false)
-    setAuthMsg({ ok: true, text: `已应用到精选推荐：${lv}` })
+    toast.success(`已应用到精选推荐：${lv}`)
   }
 
   return (
-    <PageShell title="我的" desc="账号登录、会员权益与订阅管理">
-      <div className="settings-group">
-        <div className="group-head">
-          <span className="group-title">账号与权益</span>
-          <span className="card-note">邮箱验证码登录，无需密码</span>
-        </div>
-        <section className="settings-card">
-        {!auth ? (
-          <>
-            <div className="field-label">邮箱</div>
-            <div className="pipe-test">
-              <TextInput
-                value={authEmail}
-                onChange={(e) => setAuthEmail(e.currentTarget.value)}
-                placeholder="you@example.com"
-                style={{ flex: 1 }}
-              />
-              <Button
-                variant="light"
-                loading={codeSending}
-                disabled={!authEmail.trim() || codeCooldown > 0}
-                onClick={() => void sendAuthCode()}
-              >
-                {codeCooldown > 0 ? `重发（${codeCooldown}s）` : '发送验证码'}
-              </Button>
+    <PageShell v2 title="我的" desc="账号登录、会员权益与订阅管理">
+      <div className="flex w-full max-w-[720px] flex-col gap-6">
+        <Section title="账号" note="邮箱验证码登录，无需密码">
+          {!auth ? (
+            <div className="flex flex-col divide-y divide-line rounded-lg border border-line bg-panel">
+              <Field label="邮箱">
+                <form
+                  className="flex gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    void sendAuthCode()
+                  }}
+                >
+                  <Input
+                    aria-label="邮箱"
+                    type="email"
+                    value={authEmail}
+                    onChange={(e) => setAuthEmail(e.currentTarget.value)}
+                    placeholder="you@example.com"
+                    autoComplete="email"
+                  />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    variant="secondary"
+                    className="min-w-[104px]"
+                    disabled={codeSending || !authEmail.trim() || codeCooldown > 0}
+                  >
+                    {codeSending && <Spinner />}
+                    {codeCooldown > 0 ? `重发（${codeCooldown}s）` : '发送验证码'}
+                  </Button>
+                </form>
+              </Field>
+              <Field label="验证码">
+                <form
+                  className="flex gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    void doLogin()
+                  }}
+                >
+                  <Input
+                    aria-label="验证码"
+                    value={authCode}
+                    onChange={(e) => setAuthCode(e.currentTarget.value)}
+                    placeholder="邮件中的 6 位验证码"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                  />
+                  <Button type="submit" size="sm" className="min-w-[104px]" disabled={loggingIn || !authCode.trim()}>
+                    {loggingIn && <Spinner />}
+                    登录
+                  </Button>
+                </form>
+              </Field>
             </div>
-            <div className="field-label">验证码</div>
-            <div className="pipe-test">
-              <TextInput
-                value={authCode}
-                onChange={(e) => setAuthCode(e.currentTarget.value)}
-                onKeyDown={(e) => e.key === 'Enter' && void doLogin()}
-                placeholder="邮件中的 6 位验证码"
-                style={{ flex: 1 }}
-              />
-              <Button
-                variant="light"
-                loading={loggingIn}
-                disabled={!authCode.trim()}
-                onClick={() => void doLogin()}
+          ) : (
+            <div className="flex items-center gap-3 rounded-lg border border-line bg-panel px-4 py-3.5">
+              <span
+                aria-hidden
+                className="flex size-10 shrink-0 items-center justify-center rounded-full text-[15px] font-semibold text-white"
+                style={{ background: `hsl(${hueOf(auth.email)} 55% 45%)` }}
               >
-                登录
-              </Button>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="auth-row">
-              <span className="engine-info">
-                <span className="engine-name">{auth.email}</span>
-                <span className="engine-hint">当前登录账号</span>
+                {auth.email.slice(0, 1).toUpperCase()}
               </span>
-              <Button variant="subtle" color="red" onClick={() => void logout()}>
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="truncate text-[14px] font-medium text-fg">{auth.email}</span>
+                <span className="text-xs text-fg-2">当前登录账号</span>
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-danger hover:bg-danger-soft hover:text-danger"
+                onClick={() => void logout()}
+              >
+                <LogOut />
                 登出
               </Button>
             </div>
-            <div className="auth-row">
-              <span className="engine-info">
-                <span className="engine-name">
-                  当前权益：{entitlement ? PLAN_LABEL[entitlement.plan] : '获取中…'}
-                </span>
-                <span className="engine-hint">
-                  到期时间：
-                  {entitlement?.expiresAt
-                    ? new Date(entitlement.expiresAt).toLocaleString()
-                    : '—'}
-                </span>
-              </span>
-              <Button variant="light" loading={entRefreshing} onClick={() => void refreshEnt()}>
-                刷新权益
-              </Button>
+          )}
+        </Section>
+
+        {auth && (
+          <Section title="会员" note="卡密兑换会员时长">
+            <div className="flex flex-col divide-y divide-line rounded-lg border border-line bg-panel">
+              <div className="flex items-center gap-3 px-4 py-3.5">
+                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <div className="flex items-center gap-2 text-[13px] text-fg">
+                    当前权益
+                    {entitlement ? (
+                      <PlanBadge plan={entitlement.plan} />
+                    ) : (
+                      <Skeleton className="h-5 w-12 rounded-full" aria-label="正在获取权益" />
+                    )}
+                  </div>
+                  <span className="text-xs text-fg-2">
+                    到期时间：
+                    {entitlement?.expiresAt ? new Date(entitlement.expiresAt).toLocaleString() : '—'}
+                  </span>
+                </div>
+                <Button size="sm" variant="secondary" disabled={entRefreshing} onClick={() => void refreshEnt()}>
+                  {entRefreshing ? <Spinner /> : <RefreshCw />}
+                  刷新权益
+                </Button>
+              </div>
+              <Field label="卡密兑换">
+                <form
+                  className="flex gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    void redeem()
+                  }}
+                >
+                  <Input
+                    aria-label="卡密"
+                    value={cardCode}
+                    onChange={(e) => setCardCode(e.currentTarget.value)}
+                    placeholder="输入卡密，兑换会员时长"
+                    spellCheck={false}
+                  />
+                  <Button type="submit" size="sm" className="min-w-[80px]" disabled={redeeming || !cardCode.trim()}>
+                    {redeeming && <Spinner />}
+                    兑换
+                  </Button>
+                </form>
+              </Field>
             </div>
-            <div className="card-divider" />
-            <div className="field-label">卡密兑换</div>
-            <div className="pipe-test">
-              <TextInput
-                value={cardCode}
-                onChange={(e) => setCardCode(e.currentTarget.value)}
-                onKeyDown={(e) => e.key === 'Enter' && void redeem()}
-                placeholder="输入卡密，兑换会员时长"
-                style={{ flex: 1 }}
+          </Section>
+        )}
+
+        {/* ⑩ 词汇量定级向导：24 词估出 CEFR 等级，应用到精选推荐 */}
+        <Section title="英语水平" note="词汇量定级">
+          <div className="flex items-center gap-3 rounded-lg border border-line bg-panel px-4 py-3.5">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-sm bg-hover text-fg-2" aria-hidden>
+              <GraduationCap className="size-4" />
+            </span>
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="text-[13px] font-medium text-fg">英语水平测试</span>
+              <span className="text-xs text-fg-2">24 个词估出你的 CEFR 等级，用于精选推荐</span>
+            </div>
+            <Button size="sm" variant="secondary" onClick={() => setLevelTestOpen(true)}>
+              开始测试
+            </Button>
+          </div>
+        </Section>
+
+        {/* C1 自定义频道订阅（pro 起）：审核通过后随下次内容更新进入精选推荐 */}
+        <Section title="自定义频道订阅" note="pro 及以上可用">
+          <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-panel px-4 py-3.5">
+            <span className="text-xs text-fg-2">提交你想看的 YouTube 频道，审核通过后随下次内容更新进入精选推荐</span>
+            <form
+              className="flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void submitChannelHandle()
+              }}
+            >
+              <Input
+                aria-label="频道"
+                value={channelHandle}
+                onChange={(e) => setChannelHandle(e.currentTarget.value)}
+                placeholder="@频道名 或频道链接"
+                disabled={!canSubmitChannel}
+                spellCheck={false}
               />
               <Button
-                variant="light"
-                loading={redeeming}
-                disabled={!cardCode.trim()}
-                onClick={() => void redeem()}
+                type="submit"
+                size="sm"
+                variant="secondary"
+                className="min-w-[80px]"
+                disabled={channelSubmitting || !canSubmitChannel || !channelHandle.trim()}
               >
-                兑换
+                {channelSubmitting ? <Spinner /> : <Send />}
+                提交
               </Button>
-            </div>
-          </>
-        )}
-        {authMsg && (
-          <div className={authMsg.ok ? 'saved-hint auth-msg' : 'llm-test-fail auth-msg'}>
-            {authMsg.text}
+            </form>
+            {!canSubmitChannel && (
+              <span className="text-xs text-fg-3">
+                {auth ? 'pro 及以上可用，兑换卡密升级后即可提交' : 'pro 及以上可用，请先登录'}
+              </span>
+            )}
+          </div>
+        </Section>
+
+        {/* 服务端公告（页面最下方）：空串不渲染，文案原样输出支持换行 */}
+        {announce && (
+          <div role="note" className="flex items-start gap-2.5 rounded-lg bg-brand-soft px-4 py-3 text-[13px] leading-relaxed text-fg">
+            <Megaphone className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden />
+            <span className="min-w-0 whitespace-pre-wrap">{announce}</span>
           </div>
         )}
-        </section>
       </div>
-
-      {/* ⑩ 词汇量定级向导：24 词估出 CEFR 等级，应用到精选推荐 */}
-      <div className="settings-group" style={{ marginTop: 16 }}>
-        <div className="group-head">
-          <span className="group-title">英语水平</span>
-          <span className="card-note">词汇量定级</span>
-        </div>
-        <section className="settings-card">
-        <div className="engine-hint">24 个词估出你的 CEFR 等级，用于精选推荐</div>
-        <div style={{ marginTop: 10 }}>
-          <Button variant="light" onClick={() => setLevelTestOpen(true)}>
-            开始测试
-          </Button>
-        </div>
-        </section>
-      </div>
-
-      {/* C1 自定义频道订阅（pro 起）：审核通过后随下次内容更新进入精选推荐 */}
-      <div className="settings-group" style={{ marginTop: 16 }}>
-        <div className="group-head">
-          <span className="group-title">自定义频道订阅</span>
-          <span className="card-note">pro 及以上可用</span>
-        </div>
-        <section className="settings-card">
-        <div className="engine-hint">
-          提交你想看的 YouTube 频道，审核通过后随下次内容更新进入精选推荐
-        </div>
-        <div className="pipe-test" style={{ marginTop: 10 }}>
-          <TextInput
-            value={channelHandle}
-            onChange={(e) => setChannelHandle(e.currentTarget.value)}
-            onKeyDown={(e) => e.key === 'Enter' && void submitChannelHandle()}
-            placeholder="@频道名 或频道链接"
-            disabled={!canSubmitChannel}
-            style={{ flex: 1 }}
-          />
-          <Button
-            variant="light"
-            loading={channelSubmitting}
-            disabled={!canSubmitChannel || !channelHandle.trim()}
-            onClick={() => void submitChannelHandle()}
-          >
-            提交
-          </Button>
-        </div>
-        {!canSubmitChannel && (
-          <div className="engine-hint auth-msg">
-            {auth ? 'pro 及以上可用，兑换卡密升级后即可提交' : 'pro 及以上可用，请先登录'}
-          </div>
-        )}
-        {channelMsg && (
-          <div className={channelMsg.ok ? 'saved-hint auth-msg' : 'llm-test-fail auth-msg'}>
-            {channelMsg.text}
-          </div>
-        )}
-        </section>
-      </div>
-
-      {/* 服务端公告（页面最下方）：空串不渲染，文案原样输出支持换行 */}
-      {announce && <div className="profile-announce">{announce}</div>}
       {levelTestOpen && (
         <LevelTestModal onApply={(lv) => void applyLevel(lv)} onClose={() => setLevelTestOpen(false)} />
       )}

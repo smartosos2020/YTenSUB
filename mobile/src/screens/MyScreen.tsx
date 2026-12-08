@@ -1,5 +1,10 @@
 import React, { useMemo, useState } from 'react'
-import { Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import Crown from 'lucide-react-native/icons/crown'
+import GraduationCap from 'lucide-react-native/icons/graduation-cap'
+import LogOut from 'lucide-react-native/icons/log-out'
+import Megaphone from 'lucide-react-native/icons/megaphone'
+import RefreshCw from 'lucide-react-native/icons/refresh-cw'
 import {
   applyEntitlement,
   authCache,
@@ -24,26 +29,67 @@ import {
   submitChannel
 } from '../lib/auth'
 import { isPaidPlan, loadEntitlementCache, sessionPlan } from '../lib/entitlement'
-import { ThemeColors, ThemeMode, useTheme } from '../lib/theme'
+import { ThemeMode, useTheme } from '../lib/theme'
+import { LEVEL_COLORS } from '../../../src/shared/design-tokens'
+import { hueOf } from '../../../src/shared/card-format'
 import { estimateLevelFromAnswers, LevelAnswer, LEVEL_TEST_WORDS } from '../../../src/shared/level-test'
-import { RefreshIcon } from '../components/icons'
+import { Btn } from '../components/Btn'
+import { FullScreen } from '../components/FullScreen'
 
 /** 档位显示名 */
 const PLAN_LABEL: Record<Entitlement['plan'], string> = { free: '免费', pro: 'pro', pro_plus: 'pro+' }
+
+/** pro+ 金色（会员专属色，不随强调色变化）：夜间亮金、白天深金保证对比度 */
+const GOLD = { night: '#ffd60a', day: '#8a6d00', soft: 'rgba(255,214,10,0.18)' }
+
+const THEME_MODES: { value: ThemeMode; label: string }[] = [
+  { value: 'system', label: '跟随系统' },
+  { value: 'dark', label: '夜间' },
+  { value: 'light', label: '白天' }
+]
 
 /** 到期时间本地化；null = 从未付费显示 — */
 function fmtExpires(at: number | null): string {
   return at ? new Date(at).toLocaleString('zh-CN', { hour12: false }) : '—'
 }
 
+/** 卡片：标题（可带右侧小字）+ 内容；几何尺寸日夜一致，只换颜色 */
+function Card({ title, side, children }: { title: string; side?: string; children: React.ReactNode }): React.JSX.Element {
+  const { p } = useTheme()
+  return (
+    <View style={[styles.card, { backgroundColor: p.panel, borderColor: p.line }]}>
+      <View style={styles.cardHead}>
+        <Text style={[styles.cardTitle, { color: p.fg }]}>{title}</Text>
+        {side ? <Text style={[styles.cardSide, { color: p.fg3 }]}>{side}</Text> : null}
+      </View>
+      {children}
+    </View>
+  )
+}
+
+/** 输入框：日夜同尺寸 */
+function Field(props: React.ComponentProps<typeof TextInput>): React.JSX.Element {
+  const { p } = useTheme()
+  return (
+    <TextInput
+      placeholderTextColor={p.fg3}
+      {...props}
+      style={[
+        styles.input,
+        { backgroundColor: p.hover, borderColor: p.line, color: p.fg },
+        props.editable === false && styles.inputDisabled,
+        props.style
+      ]}
+    />
+  )
+}
+
 /**
- * 我的：账号模块（邮箱验证码登录 / 卡密兑换 / 权益展示 / 登出）+ 自定义频道订阅（pro 起）。
- * 后续订阅/付费相关区块也放本页（账号卡下方）。
+ * 我的：账号 → 会员 → 外观 → 水平测试 → 自定义频道订阅（pro 起）→ 公告 → 页底退出登录。
  * tab 切换重新挂载即重新读 authCache / 权益缓存，无需额外刷新动作。
  */
 export default function MyScreen(): React.JSX.Element {
-  const { dark, colors, mode, setMode } = useTheme()
-  const styles = useMemo(() => makeStyles(colors, dark), [colors, dark])
+  const { p, dark, mode, setMode } = useTheme()
   const [session, setSession] = useState<AuthSession | null>(authCache.session)
   const [entitlement, setEntitlement] = useState<Entitlement | null>(authCache.entitlement)
   const [email, setEmail] = useState('')
@@ -90,15 +136,6 @@ export default function MyScreen(): React.JSX.Element {
 
   /** 自定义频道订阅可用：已登录且 pro 及以上 */
   const canSubmitChannel = session !== null && isPaidPlan(plan)
-
-  /** 档位徽章色调（仅夜间叠加药丸样式用）：pro+ 绿 / pro 蓝 / 免费灰 */
-  const planBadgeTone = !entitlement
-    ? null
-    : entitlement.plan === 'pro_plus'
-      ? styles.badgeProPlus
-      : entitlement.plan === 'pro'
-        ? styles.badgePro
-        : styles.badgeFree
 
   // 发送验证码后的 60s 倒计时
   React.useEffect(() => {
@@ -267,432 +304,331 @@ export default function MyScreen(): React.JSX.Element {
     setMsg(null)
   }
 
+  /** 卡内反馈行：成功绿、失败红 */
+  const feedback = (m: { text: string; ok: boolean } | null): React.JSX.Element | null =>
+    m ? <Text style={[styles.msg, { color: m.ok ? p.ok : p.danger }]}>{m.text}</Text> : null
+
   return (
-    <View style={styles.container}>
-      <Text style={styles.header}>我的</Text>
-      <ScrollView style={styles.body} keyboardShouldPersistTaps="handled">
-        {/* 账号卡（设计稿布局：已登录为 当前账号+徽章 / 到期子卡 / 卡密兑换行；未登录为登录表单） */}
-        <View style={styles.card}>
-          {session ? null : <Text style={styles.cardTitle}>账号</Text>}
+    <View style={styles.root}>
+      <Text style={[styles.title, { color: p.fg }]}>我的</Text>
+      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        {/* 账号：未登录为登录表单，已登录为头像 + 邮箱 */}
+        <Card title="账号">
           {session ? (
-            <>
-              {/* 第一行：左"当前账号"小字 + 邮箱大字；右上角档位药丸（pro+ 金 / pro 蓝 / 免费灰） */}
-              <View style={styles.acctTopRow}>
-                <View style={styles.acctTopLeft}>
-                  <Text style={styles.acctLabel}>当前账号</Text>
-                  <Text style={styles.acctEmail}>{session.email}</Text>
-                </View>
-                {entitlement ? (
-                  <Text style={[styles.planBadge, planBadgeTone]}>
-                    {entitlement.plan === 'pro_plus' ? '★ ' : ''}
-                    {PLAN_LABEL[entitlement.plan]}
-                  </Text>
-                ) : null}
+            <View style={styles.acctRow}>
+              <View style={[styles.avatar, { backgroundColor: `hsl(${hueOf(session.email)}, 55%, 45%)` }]}>
+                <Text style={styles.avatarText}>{session.email.slice(0, 1).toUpperCase()}</Text>
               </View>
-              {/* 内嵌子卡：会员到期时间 + 圆形玻璃刷新图标按钮 */}
-              <View style={styles.subCard}>
-                <View style={styles.subCardRow}>
-                  <View>
-                    <Text style={styles.acctLabel}>会员到期时间</Text>
-                    <Text style={styles.subCardTime}>
-                      {entitlement ? fmtExpires(entitlement.expiresAt) : '—'}
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    style={[styles.refreshBtn, busy && styles.btnDisabled]}
-                    disabled={busy}
-                    onPress={onRefresh}
-                    hitSlop={6}
-                  >
-                    <RefreshIcon size={15} color={dark ? '#f5f5f7' : colors.subtext} />
-                  </TouchableOpacity>
-                </View>
+              <View style={styles.flex}>
+                <Text style={[styles.label, { color: p.fg2 }]}>当前账号</Text>
+                <Text style={[styles.email, { color: p.fg }]} numberOfLines={1}>
+                  {session.email}
+                </Text>
               </View>
-              {/* 卡密兑换：输入框与蓝色胶囊按钮同一行 */}
-              <View style={styles.inlineRow}>
-                <TextInput
-                  style={[styles.input, styles.inputInline]}
-                  value={cardCode}
-                  onChangeText={setCardCode}
-                  placeholder="请输入卡密兑换码"
-                  placeholderTextColor={colors.subtext}
-                  autoCapitalize="characters"
-                  autoCorrect={false}
-                />
-                <TouchableOpacity
-                  style={[styles.btn, styles.btnPrimary, styles.btnInline, busy && styles.btnDisabled]}
-                  disabled={busy}
-                  onPress={onRedeem}
-                >
-                  <Text style={[styles.btnText, styles.btnPrimaryText]}>兑换</Text>
-                </TouchableOpacity>
-              </View>
-            </>
+            </View>
           ) : (
             <>
-              <Text style={styles.hint}>邮箱验证码登录，无需注册</Text>
-              <TextInput
-                style={styles.input}
+              <Text style={[styles.hint, { color: p.fg2 }]}>邮箱验证码登录，无需注册</Text>
+              <Field
                 value={email}
                 onChangeText={setEmail}
                 placeholder="邮箱"
-                placeholderTextColor={colors.subtext}
                 autoCapitalize="none"
                 autoCorrect={false}
                 keyboardType="email-address"
               />
-              <TouchableOpacity
-                style={[styles.btn, styles.btnPrimary, (busy || countdown > 0) && styles.btnDisabled]}
+              <Btn
+                variant="primary"
+                label={countdown > 0 ? `重新发送（${countdown}s）` : '发送验证码'}
                 disabled={busy || countdown > 0}
                 onPress={onSendCode}
-              >
-                <Text style={[styles.btnText, styles.btnPrimaryText]}>
-                  {countdown > 0 ? `重新发送（${countdown}s）` : '发送验证码'}
-                </Text>
-              </TouchableOpacity>
-              <TextInput
-                style={styles.input}
+                style={styles.gapTop}
+              />
+              <Field
                 value={code}
                 onChangeText={setCode}
                 placeholder="验证码"
-                placeholderTextColor={colors.subtext}
                 autoCapitalize="none"
                 autoCorrect={false}
                 keyboardType="number-pad"
               />
-              <TouchableOpacity
-                style={[styles.btn, styles.btnPrimary, busy && styles.btnDisabled]}
-                disabled={busy}
-                onPress={onLogin}
-              >
-                <Text style={[styles.btnText, styles.btnPrimaryText]}>登录</Text>
-              </TouchableOpacity>
+              <Btn variant="primary" label="登录" disabled={busy} onPress={onLogin} style={styles.gapTop} />
+              {feedback(msg)}
             </>
           )}
-          {msg ? <Text style={[styles.msg, !msg.ok && styles.msgErr]}>{msg.text}</Text> : null}
-        </View>
-        {/* 外观：跟随系统 / 夜间 / 白天 */}
-        <View style={styles.card}>
-          <View style={styles.cardTitleRow}>
-            <View style={styles.cardTitleLeft}>
-              <View style={styles.accentBar} />
-              <Text style={styles.cardTitle}>外观</Text>
+        </Card>
+
+        {/* 会员：档位、到期、刷新、卡密兑换（账号操作的反馈行在这里） */}
+        {session ? (
+          <Card title="会员">
+            <View style={styles.planRow}>
+              <View style={styles.flex}>
+                <View style={styles.planLine}>
+                  <Text style={[styles.label, { color: p.fg2 }]}>当前权益</Text>
+                  {entitlement ? (
+                    <View
+                      style={[
+                        styles.badge,
+                        {
+                          backgroundColor:
+                            entitlement.plan === 'pro_plus' ? GOLD.soft : entitlement.plan === 'pro' ? p.accentSoft : p.hover2
+                        }
+                      ]}
+                    >
+                      {entitlement.plan === 'pro_plus' ? (
+                        <Crown size={11} color={dark ? GOLD.night : GOLD.day} strokeWidth={2.4} />
+                      ) : null}
+                      <Text
+                        style={[
+                          styles.badgeText,
+                          {
+                            color:
+                              entitlement.plan === 'pro_plus'
+                                ? dark
+                                  ? GOLD.night
+                                  : GOLD.day
+                                : entitlement.plan === 'pro'
+                                  ? p.accentText
+                                  : p.fg2
+                          }
+                        ]}
+                      >
+                        {PLAN_LABEL[entitlement.plan]}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+                <Text style={[styles.label, styles.gapTopSm, { color: p.fg2 }]}>会员到期时间</Text>
+                <Text style={[styles.expires, { color: p.fg }]}>{entitlement ? fmtExpires(entitlement.expiresAt) : '—'}</Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="刷新权益"
+                disabled={busy}
+                onPress={onRefresh}
+                hitSlop={6}
+                style={({ pressed }) => [
+                  styles.iconBtn,
+                  { backgroundColor: pressed ? p.hover2 : p.hover, opacity: busy ? 0.4 : 1 }
+                ]}
+              >
+                <RefreshCw size={16} color={p.fg} />
+              </Pressable>
             </View>
-          </View>
-          <View style={styles.modeSeg}>
+            <View style={styles.inlineRow}>
+              <Field
+                value={cardCode}
+                onChangeText={setCardCode}
+                placeholder="请输入卡密兑换码"
+                autoCapitalize="characters"
+                autoCorrect={false}
+                style={styles.inputInline}
+              />
+              <Btn variant="primary" label="兑换" disabled={busy} onPress={onRedeem} />
+            </View>
+            {feedback(msg)}
+          </Card>
+        ) : null}
+
+        {/* 外观：跟随系统 / 夜间 / 白天（选中填强调色） */}
+        <Card title="外观">
+          <View style={[styles.track, { backgroundColor: p.hover }]} accessibilityRole="radiogroup">
             {THEME_MODES.map((o) => {
               const active = mode === o.value
               return (
-                <TouchableOpacity
+                <Pressable
                   key={o.value}
-                  activeOpacity={0.8}
                   onPress={() => setMode(o.value)}
-                  accessibilityRole="button"
+                  accessibilityRole="radio"
                   accessibilityState={{ selected: active }}
-                  style={[styles.modeItem, active && styles.modeItemActive]}
+                  style={[styles.seg, active && { backgroundColor: p.accent }]}
                 >
-                  <Text style={[styles.modeText, active && styles.modeTextActive]}>{o.label}</Text>
-                </TouchableOpacity>
+                  <Text style={[styles.segText, { color: active ? '#FFFFFF' : p.fg2 }, active && styles.segTextOn]}>
+                    {o.label}
+                  </Text>
+                </Pressable>
               )
             })}
           </View>
-        </View>
-        {/* C1 自定义频道订阅（pro 起；审核通过后随下次内容更新进精选） */}
-        <View style={styles.card}>
-          <View style={styles.cardTitleRow}>
-            <View style={styles.cardTitleLeft}>
-              <View style={styles.accentBar} />
-              <Text style={styles.cardTitle}>自定义频道订阅</Text>
+        </Card>
+
+        {/* ⑩ 词汇量定级向导 */}
+        <Card title="水平测试">
+          <View style={styles.testRow}>
+            <View style={[styles.testIcon, { backgroundColor: p.hover }]}>
+              <GraduationCap size={18} color={p.fg2} />
             </View>
-            <Text style={styles.sideLabel}>次日更新精选推荐</Text>
+            <View style={styles.flex}>
+              <Text style={[styles.rowTitle, { color: p.fg }]}>测一测你的英语水平</Text>
+              <Text style={[styles.hint, { color: p.fg2 }]}>24 个词快速估计 CEFR 等级，结果可一键应用到精选推荐难度</Text>
+            </View>
+            <Btn variant="secondary" small label="开始测试" onPress={startTest} />
           </View>
-          <Text style={styles.hint}>提交你想看的 YouTube 频道，审核通过后随下次内容更新进入精选推荐</Text>
+        </Card>
+
+        {/* C1 自定义频道订阅（pro 起；审核通过后随下次内容更新进精选） */}
+        <Card title="自定义频道订阅" side="次日更新精选推荐">
+          <Text style={[styles.hint, { color: p.fg2 }]}>提交你想看的 YouTube 频道，审核通过后随下次内容更新进入精选推荐</Text>
           <View style={styles.inlineRow}>
-            <TextInput
-              style={[styles.input, styles.inputInline, !canSubmitChannel && styles.inputDisabled]}
+            <Field
               value={channel}
               onChangeText={setChannel}
               placeholder="@频道名 或频道链接"
-              placeholderTextColor={colors.subtext}
               autoCapitalize="none"
               autoCorrect={false}
               editable={canSubmitChannel && !channelBusy}
+              style={styles.inputInline}
             />
-            <TouchableOpacity
-              style={[styles.btn, styles.btnPrimary, styles.btnInline, (channelBusy || !canSubmitChannel) && styles.btnDisabled]}
-              disabled={channelBusy || !canSubmitChannel}
+            <Btn
+              variant="primary"
+              label="提交"
+              disabled={!canSubmitChannel}
+              busy={channelBusy}
               onPress={onSubmitChannel}
-            >
-              <Text style={[styles.btnText, styles.btnPrimaryText]}>提交</Text>
-            </TouchableOpacity>
+            />
           </View>
-          {canSubmitChannel ? null : <Text style={styles.hint}>pro 及以上可用</Text>}
-          {channelMsg ? (
-            <Text style={[styles.msg, !channelMsg.ok && styles.msgErr]}>{channelMsg.text}</Text>
-          ) : null}
-        </View>
-        {/* ⑩ 词汇量定级向导：左标题+说明，右侧开始测试胶囊 */}
-        <View style={styles.card}>
-          <View style={styles.testRow}>
-            <View style={styles.testRowText}>
-              <Text style={styles.cardTitle}>测一测你的英语水平</Text>
-              <Text style={styles.hint}>24 个词快速估计 CEFR 等级，结果可一键应用到精选推荐难度</Text>
-            </View>
-            <TouchableOpacity style={[styles.btn, styles.btnPrimary, styles.btnInline]} onPress={startTest}>
-              <Text style={[styles.btnText, styles.btnPrimaryText]}>开始测试</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-        {/* 退出登录：全宽红字、透明底+玻璃细描边（设计稿无卡片容器） */}
-        {session ? (
-          <TouchableOpacity style={styles.logoutBig} onPress={onLogout}>
-            <Text style={styles.logoutBigText}>退出当前登录</Text>
-          </TouchableOpacity>
-        ) : null}
-        {/* 后续订阅/付费区块挂在账号卡下方 */}
-        {/* 服务端公告胶囊块：空串不渲染，文案原样输出 */}
+          {canSubmitChannel ? null : <Text style={[styles.hint, { color: p.fg3 }]}>pro 及以上可用</Text>}
+          {feedback(channelMsg)}
+        </Card>
+
+        {/* 服务端公告：空串不渲染，文案原样输出 */}
         {announce ? (
-          <View style={styles.announce}>
-            <Text style={styles.announceText}>{announce}</Text>
+          <View style={[styles.announce, { backgroundColor: p.accentSoft }]}>
+            <Megaphone size={16} color={p.accentText} />
+            <Text style={[styles.announceText, { color: p.fg }]}>{announce}</Text>
           </View>
+        ) : null}
+
+        {/* 退出登录：页底全宽红字按钮 */}
+        {session ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={onLogout}
+            style={({ pressed }) => [styles.logout, { borderColor: p.line2, backgroundColor: pressed ? p.dangerSoft : 'transparent' }]}
+          >
+            <LogOut size={16} color={p.danger} />
+            <Text style={[styles.logoutText, { color: p.danger }]}>退出当前登录</Text>
+          </Pressable>
         ) : null}
       </ScrollView>
-      {/* 定级向导：一次一词大号居中，认识/不认识；答完出结果可应用到精选推荐 */}
-      <Modal visible={testOpen} animationType="slide" onRequestClose={() => setTestOpen(false)}>
+
+      {/* 定级向导（全屏子页）：一次一词大号居中，不认识/认识；答完出结果可应用到精选推荐 */}
+      <FullScreen visible={testOpen} onClose={() => setTestOpen(false)} title="英语水平测试">
         <View style={styles.testWrap}>
-          <Text style={styles.testProgress}>
-            {Math.min(testIdx + 1, TEST_TOTAL)}/{TEST_TOTAL}
-          </Text>
+          <View style={styles.progressHead}>
+            <Text style={[styles.label, { color: p.fg2 }]}>{testFinished ? '测试完成' : '这个词你认识吗？'}</Text>
+            <Text style={[styles.label, styles.tabular, { color: p.fg2 }]}>
+              {Math.min(testIdx + 1, TEST_TOTAL)}/{TEST_TOTAL}
+            </Text>
+          </View>
+          <View style={[styles.progressTrack, { backgroundColor: p.hover2 }]}>
+            <View
+              style={[styles.progressFill, { backgroundColor: p.accent, width: `${(Math.min(testIdx, TEST_TOTAL) / TEST_TOTAL) * 100}%` }]}
+            />
+          </View>
           <View style={styles.testCenter}>
             {testFinished ? (
               <>
-                <Text style={styles.testResult}>
-                  {testResult ? `你的水平约为 ${testResult}` : '答题不足，无法估计'}
-                </Text>
-                <TouchableOpacity
-                  style={[styles.btn, styles.testBtnPrimary, !testResult && styles.btnDisabled]}
-                  disabled={!testResult}
-                  onPress={onApplyLevel}
-                >
-                  <Text style={styles.testBtnPrimaryText}>应用到精选推荐</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.btn} onPress={startTest}>
-                  <Text style={styles.btnText}>重新测</Text>
-                </TouchableOpacity>
+                {testResult ? (
+                  <Text style={[styles.testResult, { color: p.fg }]}>
+                    你的水平约为 <Text style={{ color: LEVEL_COLORS[testResult] }}>{testResult}</Text>
+                  </Text>
+                ) : (
+                  <Text style={[styles.testResult, { color: p.fg }]}>答题不足，无法估计</Text>
+                )}
+                <Text style={[styles.hint, styles.center, { color: p.fg2 }]}>等级用于精选推荐的难度贴合，之后可随时重测</Text>
               </>
             ) : (
-              <>
-                <Text style={styles.hint}>这个词你认识吗？</Text>
-                <Text style={styles.testWord}>{LEVEL_TEST_WORDS[testIdx].w}</Text>
-                <View style={styles.testBtnRow}>
-                  <TouchableOpacity style={[styles.btn, styles.testBtn]} onPress={() => answer(false)}>
-                    <Text style={styles.btnText}>不认识</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.btn, styles.testBtn, styles.testBtnPrimary]}
-                    onPress={() => answer(true)}
-                  >
-                    <Text style={styles.testBtnPrimaryText}>认识</Text>
-                  </TouchableOpacity>
-                </View>
-              </>
+              <Text style={[styles.testWord, { color: p.fg }]}>{LEVEL_TEST_WORDS[testIdx].w}</Text>
             )}
           </View>
-          <TouchableOpacity style={styles.testClose} onPress={() => setTestOpen(false)}>
-            <Text style={styles.btnText}>关闭</Text>
-          </TouchableOpacity>
+          {testFinished ? (
+            <View style={styles.testActions}>
+              <Btn variant="primary" label="应用到精选推荐" disabled={!testResult} onPress={onApplyLevel} />
+              <Btn variant="secondary" label="重新测" onPress={startTest} />
+            </View>
+          ) : (
+            <View style={styles.testBtnRow}>
+              <Btn variant="secondary" label="不认识" onPress={() => answer(false)} style={styles.flex} />
+              <Btn variant="primary" label="认识" onPress={() => answer(true)} style={styles.flex} />
+            </View>
+          )}
         </View>
-      </Modal>
+      </FullScreen>
     </View>
   )
 }
 
-// 夜间按设计稿 Apple Midnight Glass（docs-internal/DESIGN-apple-midnight-glass.md）：
-// 近黑底 #0c0d10；玻璃卡 = 半透明底 rgba(28,30,36,0.72) + 0.5~1px 细描边模拟（RN 不支持
-// backdrop-filter 模糊，且不加 expo-blur 原生依赖）；主按钮 accent 胶囊。
-// 日间只换颜色：字号、间距、圆角、描边粗细与夜间完全一致，切换外观时页面不跳动。
-const THEME_MODES: { value: ThemeMode; label: string }[] = [
-  { value: 'system', label: '跟随系统' },
-  { value: 'dark', label: '夜间' },
-  { value: 'light', label: '白天' }
-]
-
-const makeStyles = (c: ThemeColors, dark: boolean) =>
-  StyleSheet.create({
-  container: { flex: 1, backgroundColor: dark ? '#0c0d10' : c.bg },
-  header: {
-    color: dark ? '#f5f5f7' : c.text,
-    fontSize: 24,
-    fontWeight: '700',
-    letterSpacing: -0.48, // 设计稿 -0.02em × 24px
-    padding: 14,
-    paddingBottom: 4
-  },
-  body: { flex: 1, paddingHorizontal: 14 },
-  card: {
-    backgroundColor: dark ? 'rgba(28,30,36,0.72)' : c.card,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-    padding: 14,
-    marginTop: 12 // 设计稿 gutter 12px
-  },
-  modeSeg: {
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  flex: { flex: 1 },
+  title: { fontSize: 30, fontWeight: '700', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 4 },
+  body: { paddingHorizontal: 16, paddingBottom: 24, gap: 12, paddingTop: 8 },
+  card: { borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, padding: 14 },
+  cardHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  cardTitle: { fontSize: 15, fontWeight: '600' },
+  cardSide: { fontSize: 11 },
+  hint: { fontSize: 12, lineHeight: 17, marginTop: 6 },
+  label: { fontSize: 12 },
+  rowTitle: { fontSize: 14, fontWeight: '600' },
+  gapTop: { marginTop: 10 },
+  gapTopSm: { marginTop: 10 },
+  center: { textAlign: 'center' },
+  tabular: { fontVariant: ['tabular-nums'] },
+  acctRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 12 },
+  avatar: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  email: { fontSize: 16, fontWeight: '600', marginTop: 2 },
+  planRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 12 },
+  planLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  badge: {
     flexDirection: 'row',
-    marginTop: 10,
-    padding: 2,
-    borderRadius: 10,
-    backgroundColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'
-  },
-  modeItem: { flex: 1, paddingVertical: 8, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
-  modeItemActive: { backgroundColor: c.accent },
-  modeText: { color: c.subtext, fontSize: 13, fontWeight: '500' },
-  modeTextActive: { color: '#fff', fontWeight: '600' },
-  cardTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  cardTitleLeft: { flexDirection: 'row', alignItems: 'center' },
-  accentBar: {
-    width: 3,
-    height: 12,
-    borderRadius: 2,
-    backgroundColor: dark ? '#0a84ff' : c.accent,
-    marginRight: 6
-  },
-  sideLabel: { color: dark ? '#8e8e93' : c.subtext, fontSize: 11 },
-  cardTitle: {
-    color: dark ? '#f5f5f7' : c.text,
-    fontSize: 13,
-    fontWeight: '600',
-    letterSpacing: -0.13
-  },
-  hint: {
-    color: dark ? '#8e8e93' : c.subtext,
-    fontSize: 11,
-    marginTop: 6,
-    lineHeight: 14
-  },
-  // 账号卡第一行：左侧"当前账号"小字 + 邮箱大字，右上角档位药丸
-  acctTopRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
-  acctTopLeft: { flex: 1, paddingRight: 10 },
-  acctLabel: { color: dark ? '#8e8e93' : c.subtext, fontSize: 11 },
-  acctEmail: { color: dark ? '#f5f5f7' : c.text, fontSize: 16, fontWeight: '600', marginTop: 3 },
-  // 档位徽章（药丸）：pro+ 金 / pro 蓝 / 免费灰
-  planBadge: {
-    fontSize: 11,
-    fontWeight: '700',
-    lineHeight: 14,
+    alignItems: 'center',
+    gap: 3,
+    height: 20,
     paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-    overflow: 'hidden'
+    borderRadius: 999
   },
-  badgeFree: dark
-    ? { color: '#8e8e93', backgroundColor: 'rgba(255,255,255,0.08)' }
-    : { color: '#64748B', backgroundColor: 'rgba(0,0,0,0.06)' },
-  badgePro: dark
-    ? { color: '#0a84ff', backgroundColor: 'rgba(10,132,255,0.15)' }
-    : { color: '#007AFF', backgroundColor: 'rgba(0,122,255,0.10)' },
-  badgeProPlus: dark
-    ? { color: '#ffd60a', backgroundColor: 'rgba(255,214,10,0.15)' }
-    : { color: '#8a6d00', backgroundColor: 'rgba(255,214,10,0.30)' },
-  // 内嵌子卡（更深半透底）：会员到期时间 + 圆形玻璃刷新图标按钮
-  subCard: {
-    marginTop: 12,
+  badgeText: { fontSize: 11, fontWeight: '700' },
+  expires: { fontSize: 14, marginTop: 2, fontVariant: ['tabular-nums'] },
+  iconBtn: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  input: {
+    borderWidth: StyleSheet.hairlineWidth,
     borderRadius: 12,
-    borderWidth: 0.5,
-    borderColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-    backgroundColor: dark ? 'rgba(0,0,0,0.28)' : 'rgba(0,0,0,0.04)',
     paddingHorizontal: 12,
-    paddingVertical: 10
+    paddingVertical: 9,
+    fontSize: 14,
+    marginTop: 10
   },
-  subCardRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  subCardTime: { color: dark ? '#f5f5f7' : c.text, fontSize: 13, marginTop: 3 },
-  refreshBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+  inputInline: { flex: 1, marginTop: 0 },
+  inputDisabled: { opacity: 0.5 },
+  inlineRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 },
+  msg: { fontSize: 13, marginTop: 10 },
+  track: { flexDirection: 'row', marginTop: 12, padding: 3, borderRadius: 999 },
+  seg: { flex: 1, height: 32, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
+  segText: { fontSize: 13 },
+  segTextOn: { fontWeight: '600' },
+  testRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 12 },
+  testIcon: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  announce: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 12 },
+  announceText: { flex: 1, fontSize: 13, lineHeight: 19 },
+  logout: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-    borderWidth: 0.5,
-    borderColor: dark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)'
-  },
-  // 输入框与蓝色胶囊按钮同一行（输入框 flex:1，按钮在右）
-  inlineRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 },
-  inputInline: { flex: 1, marginTop: 0 },
-  btnInline: { marginTop: 0, paddingHorizontal: 18 },
-  input: {
-    backgroundColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-    borderWidth: 0.5,
-    borderColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-    color: dark ? '#f5f5f7' : c.text,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    fontSize: 13,
-    marginTop: 12
-  },
-  // 次级按钮：夜间玻璃胶囊；主按钮叠 btnPrimary 变 accent 蓝
-  btn: {
-    backgroundColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-    borderWidth: 0.5,
-    borderColor: dark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)',
+    gap: 6,
     borderRadius: 999,
-    paddingVertical: 11,
-    alignItems: 'center',
-    marginTop: 12
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 12
   },
-  btnPrimary: dark ? { backgroundColor: '#0a84ff', borderWidth: 0 } : { borderWidth: 0 },
-  btnPrimaryText: dark ? { color: '#fff', fontWeight: '600' } : { fontWeight: '600' },
-  btnDisabled: { opacity: 0.4 },
-  inputDisabled: { opacity: 0.5 },
-  btnText: { color: dark ? '#f5f5f7' : c.text, fontSize: 13 },
-  msg: { color: dark ? '#30d158' : '#3ecf8e', fontSize: 13, marginTop: 12 },
-  msgErr: { color: dark ? '#ff453a' : '#ff6b6b' },
-  // 定级卡：左标题+说明，右侧开始测试按钮
-  testRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  testRowText: { flex: 1 },
-  // 退出当前登录：页级全宽大按钮，红字、透明底 + 玻璃细描边
-  logoutBig: {
-    marginTop: 12,
-    borderRadius: 999,
-    borderWidth: 0.5,
-    borderColor: dark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.15)',
-    backgroundColor: dark ? 'rgba(255,255,255,0.05)' : 'transparent',
-    paddingVertical: 12,
-    alignItems: 'center'
-  },
-  logoutBigText: { color: dark ? '#ff453a' : '#ff6b6b', fontSize: 13, fontWeight: '600' },
-  announce: {
-    marginTop: 12,
-    marginBottom: 16,
-    borderRadius: 16,
-    borderWidth: 0.5,
-    borderColor: dark ? 'rgba(255,255,255,0.12)' : c.accent,
-    backgroundColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,122,255,0.08)',
-    paddingHorizontal: 14,
-    paddingVertical: 10
-  },
-  announceText: { color: dark ? '#e3e2e7' : c.text, fontSize: 13, lineHeight: 18 },
-  testWrap: { flex: 1, backgroundColor: dark ? '#0c0d10' : c.bg, padding: 20, paddingTop: 40 },
-  testProgress: { color: dark ? '#8e8e93' : c.subtext, fontSize: 11, textAlign: 'center' },
-  testCenter: { flex: 1, justifyContent: 'center' },
-  testWord: {
-    color: dark ? '#f5f5f7' : c.text,
-    fontSize: 34,
-    fontWeight: '700',
-    marginTop: 12,
-    textAlign: 'center'
-  },
-  testResult: {
-    color: dark ? '#f5f5f7' : c.text,
-    fontSize: 22,
-    fontWeight: '600',
-    textAlign: 'center',
-    marginBottom: 8
-  },
-  testBtnRow: { flexDirection: 'row', gap: 12, marginTop: 32 },
-  testBtn: { flex: 1, marginTop: 0 },
-  testBtnPrimary: { backgroundColor: c.accent, borderWidth: 0 },
-  testBtnPrimaryText: { color: '#fff', fontSize: 13, fontWeight: '600' },
-  testClose: { paddingVertical: 12, alignItems: 'center' }
+  logoutText: { fontSize: 14, fontWeight: '600' },
+  testWrap: { flex: 1, paddingHorizontal: 20, paddingBottom: 20 },
+  progressHead: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 },
+  progressTrack: { height: 6, borderRadius: 3, marginTop: 8, overflow: 'hidden' },
+  progressFill: { height: 6, borderRadius: 3 },
+  testCenter: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 8 },
+  testWord: { fontSize: 36, fontWeight: '700', textAlign: 'center' },
+  testResult: { fontSize: 22, fontWeight: '600', textAlign: 'center' },
+  testActions: { gap: 10 },
+  testBtnRow: { flexDirection: 'row', gap: 12 }
 })
