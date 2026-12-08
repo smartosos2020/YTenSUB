@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { usePersistentState } from './usePersistentState'
 
 /** 右侧面板宽度默认值与取值范围（px） */
@@ -15,7 +15,7 @@ export interface SidePanelState {
   startSideResize: (e: React.MouseEvent) => void
 }
 
-/** 右侧标签面板：字幕/收藏切换、收缩（开关在地址栏右侧）、左缘拖拽调宽，状态持久化 */
+/** 右侧标签面板：字幕/收藏切换、收缩（开关在标题栏右侧分组的“右栏”按钮）、左缘拖拽调宽，状态持久化 */
 export function useSidePanel(storageKey = 'ytensub:side'): SidePanelState {
   const [sideTab, setSideTab] = useState<SidePanelState['sideTab']>('subs')
   const [sideCollapsed, setSideCollapsed] = usePersistentState<boolean>(
@@ -27,6 +27,13 @@ export function useSidePanel(storageKey = 'ytensub:side'): SidePanelState {
     SIDE_WIDTH_DEFAULT,
     (w) => w >= SIDE_WIDTH_MIN && w <= SIDE_WIDTH_MAX
   )
+
+  // toggleSide 保持稳定引用（BrowsePage 把它放进标题栏动作注册 effect 的依赖里）
+  const collapsedRef = useRef(sideCollapsed)
+  collapsedRef.current = sideCollapsed
+  const setCollapsedRef = useRef(setSideCollapsed)
+  setCollapsedRef.current = setSideCollapsed
+  const toggleSide = useCallback((): void => setCollapsedRef.current(!collapsedRef.current), [])
 
   /**
    * 拖拽面板左缘调宽度。拖拽期间必须禁用 webview 的 pointer-events，
@@ -59,7 +66,7 @@ export function useSidePanel(storageKey = 'ytensub:side'): SidePanelState {
     sideTab,
     setSideTab,
     sideCollapsed,
-    toggleSide: () => setSideCollapsed(!sideCollapsed),
+    toggleSide,
     sideWidth,
     startSideResize
   }

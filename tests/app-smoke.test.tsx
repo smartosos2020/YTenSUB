@@ -389,4 +389,33 @@ describe('App 冒烟', () => {
       apiMock.onUpdateAvailable.mockImplementation((() => () => {}) as never)
     }
   })
+
+  it('没有更新在进行时的更新错误被忽略；下载中失败显示重试，重试得到 latest 后消失', async () => {
+    let onAvail: () => void = () => {}
+    let onErr: () => void = () => {}
+    apiMock.onUpdateAvailable.mockImplementation(((cb: () => void) => {
+      onAvail = cb
+      return () => {}
+    }) as never)
+    apiMock.onUpdateError.mockImplementation(((cb: () => void) => {
+      onErr = cb
+      return () => {}
+    }) as never)
+    try {
+      const view = render(<MantineProvider><App /></MantineProvider>)
+      await act(async () => { await Promise.resolve() })
+      await act(async () => { onErr() })
+      expect(view.queryByRole('button', { name: /更新/ })).toBeNull()
+      await act(async () => { onAvail() })
+      await act(async () => { onErr() })
+      const btn = view.getByRole('button', { name: '更新失败，点击重试' })
+      apiMock.updateCheck.mockResolvedValueOnce('latest' as never)
+      await act(async () => { fireEvent.click(btn) })
+      expect(view.queryByRole('button', { name: /更新/ })).toBeNull()
+      view.unmount()
+    } finally {
+      apiMock.onUpdateAvailable.mockImplementation((() => () => {}) as never)
+      apiMock.onUpdateError.mockImplementation((() => () => {}) as never)
+    }
+  })
 })

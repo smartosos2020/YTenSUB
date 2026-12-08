@@ -150,7 +150,10 @@ export default function App(): JSX.Element {
     })
     const offProgress = api.onUpdateProgress((p) => setUpdatePct(p))
     const offDownloaded = api.onUpdateDownloaded(() => setUpdateState('downloaded'))
-    const offError = api.onUpdateError(() => setUpdateState('error'))
+    const offError = api.onUpdateError(() =>
+      // 没有更新在进行时（离线启动、定时复查失败）的错误不是用户关心的：忽略
+      setUpdateState((s) => (s === 'downloading' || s === 'downloaded' ? 'error' : s))
+    )
     return () => {
       offAvailable()
       offProgress()
@@ -191,7 +194,14 @@ export default function App(): JSX.Element {
                 pct: updatePct,
                 onClick: () => {
                   if (updateState === 'downloaded') api.updateInstall()
-                  else void api.updateCheck()
+                  else
+                    void api
+                      .updateCheck()
+                      .then((r) => {
+                        // 'available' 由 onUpdateAvailable 事件接管；失败保持 error
+                        if (r === 'latest') setUpdateState('none')
+                      })
+                      .catch(() => {})
                 }
               }}
             />
