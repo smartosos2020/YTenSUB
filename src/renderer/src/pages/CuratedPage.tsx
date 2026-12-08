@@ -144,9 +144,10 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
     () => [...new Set(videos.map((v) => v.channel).filter(Boolean))].sort(),
     [videos]
   )
+  // 已选中的创作者即使不匹配搜索词也留在左栏（保持高亮），否则筛选仍生效却看不到选了谁
   const creatorsShown = useMemo(
-    () => (q ? creators.filter((c) => c.toLowerCase().includes(q)) : creators),
-    [creators, q]
+    () => (q ? creators.filter((c) => c === creatorFilter || c.toLowerCase().includes(q)) : creators),
+    [creators, q, creatorFilter]
   )
   // 计数与头像预先建表：渲染（含每次搜索按键）只查表，不再按创作者逐个扫全库
   const creatorCounts = useMemo(() => {
@@ -348,6 +349,16 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
                   action={
                     <Button size="sm" variant="secondary" disabled={refreshing} onClick={() => void refreshCurated()}>
                       刷新精选
+                    </Button>
+                  }
+                />
+              ) : ranked.length === 0 && creatorFilter ? (
+                <EmptyState
+                  icon={SearchX}
+                  title={`「${creatorFilter}」里没有匹配的精选`}
+                  action={
+                    <Button size="sm" variant="secondary" onClick={() => setCreatorFilter(null)}>
+                      看全部创作者
                     </Button>
                   }
                 />

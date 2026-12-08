@@ -106,4 +106,19 @@ describe('精选页创作者左栏', () => {
     expect(view.getByRole('button', { name: '打开 Delta explainer' })).toBeTruthy()
     expect(view.queryByRole('button', { name: '打开 Alpha talk' })).toBeNull()
   })
+
+  it('选中的创作者不匹配搜索词时仍留在左栏高亮，空结果说明原因并可一键看全部创作者', async () => {
+    const view = await renderWithVideos()
+    await act(async () => { fireEvent.click(view.column().find((b) => b.title === 'TED')!) })
+    await act(async () => {
+      fireEvent.change(view.getByRole('textbox', { name: '搜索标题或创作者' }), { target: { value: 'news' } })
+    })
+    expect(view.column().map((b) => b.title || '全部')).toEqual(['全部', 'BBC News', 'TED'])
+    expect(view.column().find((b) => b.title === 'TED')!.getAttribute('aria-pressed')).toBe('true')
+    expect(view.getByText('「TED」里没有匹配的精选')).toBeTruthy()
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: '看全部创作者' })) })
+    expect(view.column().map((b) => b.title || '全部')).toEqual(['全部', 'BBC News'])
+    expect(view.column()[0].getAttribute('aria-pressed')).toBe('true')
+    expect(view.getByRole('button', { name: '打开 Gamma news' })).toBeTruthy()
+  })
 })
