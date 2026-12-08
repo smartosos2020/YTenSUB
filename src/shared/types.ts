@@ -1,6 +1,7 @@
 import type { AuthSession } from './auth-api'
 import type { CachedEntitlement } from './entitlement'
 import { CuratedFeedback, emptyFeedback } from './curated-feedback'
+import type { VocabTombstone } from './sync-merge'
 
 export interface Folder {
   id: string
@@ -209,6 +210,8 @@ export interface AppData {
   entitlement: CachedEntitlement | null
   /** 精选推荐反馈（⑨：不感兴趣/已看完名单，本地存储不上云） */
   curatedFeedback: CuratedFeedback
+  /** 已删除生词的删除标记：局域网同步时传播删除，避免删掉的词被对端合并回来 */
+  vocabTombstones?: VocabTombstone[]
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -249,6 +252,7 @@ export function defaultData(): AppData {
     stats: {},
     auth: null,
     entitlement: null,
-    curatedFeedback: emptyFeedback()
+    curatedFeedback: emptyFeedback(),
+    vocabTombstones: []
   }
 }

@@ -102,6 +102,9 @@ const api = {
   syncStart: (): Promise<{ ip: string; port: number; token: string } | null> =>
     ipcRenderer.invoke('sync:start'),
   syncStop: () => ipcRenderer.invoke('sync:stop'),
+  /** 作废旧配对码并生成新码：已配对的手机需重新扫码。同步服务运行中时返回新的连接信息 */
+  syncRotateToken: (): Promise<{ ip: string; port: number; token: string } | null> =>
+    ipcRenderer.invoke('sync:rotate-token'),
   curatedList: (): Promise<unknown[]> => ipcRenderer.invoke('curated:list'),
   curatedRefresh: (): Promise<unknown[]> => ipcRenderer.invoke('curated:refresh'),
   statsGet: (): Promise<Record<string, { reviewed: number; known: number }>> =>

@@ -1,10 +1,11 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, safeStorage, session, shell } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { Readable } from 'node:stream'
-import { Store } from './store'
+import { pathToFileURL } from 'node:url'
+import { Store, type SecretCodec } from './store'
 import { ResourceDownloads } from './resource-downloads'
 import { searchResources } from './resource-search'
 import type { DownloadSettings } from '../shared/resources'
@@ -48,9 +49,34 @@ protocol.registerSchemesAsPrivileged([
   }
 ])
 
+// 单实例：两个实例会同时防抖写同一个 ytensub-data.json（后写覆盖先写），还会各起一个 rqbit 引擎
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+if (!gotSingleInstanceLock) app.quit()
+
 const dataFile = path.join(app.getPath('userData'), 'ytensub-data.json')
 const syncTokenFile = path.join(app.getPath('userData'), 'sync-pair-token')
+/** 本次会话用户亲自打开过的本地视频路径（字幕下载落盘校验用） */
 const allowedLocalMedia = new Set<string>()
+/** 本地视频的不透明访问令牌：协议 URL 不暴露路径，webview 里的网页无法猜出并读取本地文件 */
+const mediaTokenByPath = new Map<string, string>()
+const mediaPathByToken = new Map<string, string>()
+
+function exposeLocalVideo<T extends { path: string; url: string }>(video: T): T {
+  const resolved = path.resolve(video.path)
+  allowedLocalMedia.add(resolved)
+  let token = mediaTokenByPath.get(resolved)
+  if (!token) {
+    token = randomBytes(18).toString('base64url')
+    mediaTokenByPath.set(resolved, token)
+    mediaPathByToken.set(token, resolved)
+  }
+  return { ...video, url: `ytensub-media://video?id=${token}` }
+}
+
+function writeSyncToken(token: string): void {
+  fs.mkdirSync(path.dirname(syncTokenFile), { recursive: true })
+  fs.writeFileSync(syncTokenFile, token, { encoding: 'utf8', mode: 0o600 })
+}
 
 function loadOrCreateSyncToken(): string {
   try {
@@ -60,8 +86,7 @@ function loadOrCreateSyncToken(): string {
     // First pairing creates a local token below.
   }
   const token = randomBytes(32).toString('base64url')
-  fs.mkdirSync(path.dirname(syncTokenFile), { recursive: true })
-  fs.writeFileSync(syncTokenFile, token, { encoding: 'utf8', mode: 0o600 })
+  writeSyncToken(token)
   return token
 }
 
@@ -85,9 +110,34 @@ function migrateLegacyData(): void {
     }
   }
 }
-migrateLegacyData()
+if (gotSingleInstanceLock) migrateLegacyData()
 
-const store = new Store(dataFile)
+/**
+ * 敏感字段（LLM/OpenSubtitles API Key、账号 token）落盘加密：Windows 上由 DPAPI 绑定当前系统账户。
+ * safeStorage 只能在 app ready 之后使用，所以 Store 在 whenReady 里创建。
+ * 用异步 API：同步的 encryptString/decryptString 在 Electron 45 已弃用、46 移除；
+ * 旧版同步 API 写下的密文同样能用 decryptStringAsync 解开。
+ */
+async function secretEncryptionAvailable(): Promise<boolean> {
+  try {
+    return await safeStorage.isAsyncEncryptionAvailable()
+  } catch {
+    return false // 检测失败按"暂不可用"处理：保留密文，不能当成密文无效而清掉
+  }
+}
+const secretCodec: SecretCodec = {
+  encrypt: async (plain) => {
+    if (!(await secretEncryptionAvailable())) return null
+    return (await safeStorage.encryptStringAsync(plain)).toString('base64')
+  },
+  decrypt: async (encoded) => {
+    if (!(await secretEncryptionAvailable())) return null
+    const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(Buffer.from(encoded, 'base64'))
+    return { plain: result, reencrypt: shouldReEncrypt }
+  }
+}
+
+let store!: Store
 const resourceDownloads = new ResourceDownloads({
   binary: app.isPackaged ? path.join(process.resourcesPath, 'engines', 'rqbit.exe')
     : path.join(__dirname, '..', '..', 'resources', 'engines', 'rqbit.exe'),
@@ -123,6 +173,33 @@ interface CuratedIndex {
   increments: { ts: number; file: string; count: number }[]
 }
 
+/** 精选同步的单次请求超时：net.fetch 在网络挂死时可能永不返回，而同步结果是会话级缓存的 */
+const CURATED_FETCH_TIMEOUT_MS = 20_000
+const CURATED_SNAPSHOT_TIMEOUT_MS = 60_000
+
+async function fetchJsonWithTimeout<T>(url: string, timeoutMs: number): Promise<T | null> {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort()
+      reject(new Error('ERR_TIMEOUT'))
+    }, timeoutMs)
+  })
+  try {
+    return await Promise.race([
+      (async () => {
+        const r = await net.fetch(url, { signal: controller.signal })
+        if (!r.ok) return null
+        return (await r.json()) as T
+      })(),
+      deadline
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function loadCuratedDb(): Promise<unknown[]> {
   const p = path.join(app.getPath('userData'), 'content-db.json')
   // 采集端：本地管线库永远最新，直接读（不走会话缓存，管线更新即时可见）
@@ -143,8 +220,9 @@ async function refreshCuratedDb(): Promise<unknown[]> {
   const localDb = path.join(app.getPath('userData'), 'content-db.json')
   if (fs.existsSync(localDb)) return loadCuratedDb()
 
+  // 前一次同步的每个请求都有超时，这里排队不会无限等待；前一次失败也照样发起刷新
   const previous = curatedInflight
-  const refreshed = (previous ?? Promise.resolve([])).then(() => syncCuratedDb())
+  const refreshed = (previous ?? Promise.resolve([])).catch(() => []).then(() => syncCuratedDb())
   curatedInflight = refreshed
   return refreshed
 }
@@ -159,24 +237,24 @@ async function syncCuratedDb(): Promise<unknown[]> {
     cache = null
   }
   try {
-    const ir = await net.fetch(CURATED_INDEX_URL)
-    if (ir.ok) {
-      const index = (await ir.json()) as CuratedIndex
+    const index = await fetchJsonWithTimeout<CuratedIndex>(CURATED_INDEX_URL, CURATED_FETCH_TIMEOUT_MS)
+    if (index && Array.isArray(index.increments)) {
       const oldestTs = index.increments[0]?.ts ?? 0
       const needBootstrap = !cache || cache.appliedTs < oldestTs
       if (needBootstrap) {
-        const fr = await net.fetch(CURATED_SNAPSHOT_URL)
-        if (fr.ok) {
-          cache = {
-            db: (await fr.json()) as Record<string, unknown>,
-            appliedTs: index.latest
-          }
-        }
+        const db = await fetchJsonWithTimeout<Record<string, unknown>>(
+          CURATED_SNAPSHOT_URL,
+          CURATED_SNAPSHOT_TIMEOUT_MS
+        )
+        if (db) cache = { db, appliedTs: index.latest }
       } else if (cache && cache.appliedTs < index.latest) {
         for (const inc of index.increments.filter((i) => i.ts > cache!.appliedTs)) {
-          const er = await net.fetch(CURATED_INC_URL_BASE + inc.file)
-          if (!er.ok) break
-          Object.assign(cache.db, (await er.json()) as Record<string, unknown>)
+          const delta = await fetchJsonWithTimeout<Record<string, unknown>>(
+            CURATED_INC_URL_BASE + inc.file,
+            CURATED_FETCH_TIMEOUT_MS
+          )
+          if (!delta) break
+          Object.assign(cache.db, delta)
           cache.appliedTs = inc.ts
         }
       }
@@ -285,9 +363,9 @@ async function estimateFavLevel(
 
 // 应用主题映射为全局模拟的 prefers-color-scheme：
 // YouTube（设备主题模式）跟随系统媒体查询，借此让 guest 页面跟随我们的夜晚/白天
-const initialTheme = store.getSettings().theme
-nativeTheme.themeSource =
-  initialTheme === 'day' ? 'light' : initialTheme === 'night' ? 'dark' : 'system'
+function applyThemeSource(theme: Settings['theme']): void {
+  nativeTheme.themeSource = theme === 'day' ? 'light' : theme === 'night' ? 'dark' : 'system'
+}
 
 // resources/** 打进 app.asar，dev 与打包版用同一相对路径（Electron 的 fs 可直接读 asar 内文件）
 const dictPath = path.join(__dirname, '..', '..', 'resources', 'dict.json')
@@ -502,14 +580,12 @@ function registerIpc(): void {
 
   ipcMain.handle('settings:get', () => store.getSettings())
   ipcMain.handle('settings:set', (_e, patch: Partial<Settings>) => {
+    const previousProxy = store.getSettings().proxy ?? ''
     const r = store.setSettings(patch)
     // 主题变更即时反映到全局模拟的 prefers-color-scheme
-    if (patch.theme) {
-      nativeTheme.themeSource =
-        patch.theme === 'day' ? 'light' : patch.theme === 'night' ? 'dark' : 'system'
-    }
-    // 代理设置即时生效（含 webview 里的 YouTube 页面）
-    if (patch.proxy !== undefined) applyProxy(patch.proxy)
+    if (patch.theme) applyThemeSource(patch.theme)
+    // 代理设置即时生效（含 webview 里的 YouTube 页面）；值没变就不重设，避免无关设置改动打断连接
+    if (typeof patch.proxy === 'string' && patch.proxy.trim() !== previousProxy.trim()) applyProxy(patch.proxy)
     return r
   })
 
@@ -612,6 +688,15 @@ function registerIpc(): void {
     syncServer?.close()
     syncServer = null
   })
+  // 重新生成配对码：旧码立即失效（已配对的手机需重新扫码）；服务运行中则用新码重启
+  ipcMain.handle('sync:rotate-token', async () => {
+    const token = randomBytes(32).toString('base64url')
+    writeSyncToken(token)
+    if (!syncServer) return null
+    syncServer.close()
+    syncServer = await startSyncServer(store, token)
+    return syncServer ? { ip: syncServer.ip, port: syncServer.port, token: syncServer.token } : null
+  })
 
   // LLM 连通性测试：发一条最小请求并计时
   ipcMain.handle('llm:test', async () => {
@@ -624,8 +709,7 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('webview:preload-path', () => {
-    const p = path.join(__dirname, '..', 'preload', 'webview-preload.js')
-    return 'file:///' + p.replace(/\\/g, '/')
+    return 'file:///' + webviewPreloadPath.replace(/\\/g, '/')
   })
 
   ipcMain.handle('local:pick-video', async (): Promise<LocalVideoFile | null> => {
@@ -640,9 +724,7 @@ function registerIpc(): void {
     })
     const filePath = result.filePaths[0]
     if (result.canceled || !filePath) return null
-    const video = await readLocalVideo(filePath)
-    allowedLocalMedia.add(video.path)
-    return video
+    return exposeLocalVideo(await readLocalVideo(filePath))
   })
 
   ipcMain.handle('resources:search', (_event, query: string) => searchResources(query, (url, init) => net.fetch(url, init)))
@@ -675,8 +757,7 @@ function registerIpc(): void {
   })
   ipcMain.handle('resources:open-video', async (_event, id: string, fileIndex: number) => {
     const filePath = await resourceDownloads.filePath(id, fileIndex)
-    const video = await readLocalVideo(filePath)
-    allowedLocalMedia.add(video.path)
+    const video = exposeLocalVideo(await readLocalVideo(filePath))
     store.addLocalVideoFolder(path.dirname(video.path))
     return video
   })
@@ -705,9 +786,7 @@ function registerIpc(): void {
 
   ipcMain.handle('local:playlist-open-video', async (_event, filePath: string) => {
     const resolvedPath = await resolvePlaylistVideo(filePath, store.listLocalVideoFolders())
-    const video = await readLocalVideo(resolvedPath)
-    allowedLocalMedia.add(video.path)
-    return video
+    return exposeLocalVideo(await readLocalVideo(resolvedPath))
   })
 
   ipcMain.handle('local:pick-subtitle', async () => {
@@ -784,7 +863,8 @@ function registerIpc(): void {
       filters: [{ name: 'JSON', extensions: ['json'] }]
     })
     if (r.canceled || !r.filePath) return null
-    fs.copyFileSync(dataFile, r.filePath)
+    // 备份不含 API Key / 账号会话：备份文件常被拷来拷去，不应携带凭据
+    fs.writeFileSync(r.filePath, JSON.stringify(store.exportForBackup(), null, 2), 'utf8')
     return r.filePath
   })
 
@@ -809,10 +889,27 @@ function registerIpc(): void {
         return 'invalid'
       }
       const base = defaultData()
+      const current = store.exportAll()
+      const importedSettings = { ...base.settings, ...(parsed.settings ?? {}) }
+      const importedLlm = { ...base.settings.llm, ...(parsed.settings?.llm ?? {}) }
+      const isRecord = (v: unknown): v is Record<string, unknown> =>
+        !!v && typeof v === 'object' && !Array.isArray(v)
       store.replaceAll({
         ...base,
         ...parsed,
-        settings: { ...base.settings, ...(parsed.settings ?? {}) }
+        // 坏条目直接丢弃，避免渲染进程拿到缺字段的数据崩掉
+        vocab: parsed.vocab.filter((v: unknown) => isRecord(v) && typeof v.text === 'string' && typeof v.id === 'string'),
+        favorites: parsed.favorites.filter((f: unknown) => isRecord(f) && typeof f.videoId === 'string'),
+        folders: parsed.folders.filter((f: unknown) => isRecord(f) && typeof f.id === 'string'),
+        settings: {
+          ...importedSettings,
+          // 新版备份不含密钥：导入时保留本机已配置的；旧版备份带了就用备份里的
+          llm: { ...importedLlm, apiKey: importedLlm.apiKey || current.settings.llm.apiKey },
+          openSubtitlesApiKey: importedSettings.openSubtitlesApiKey || current.settings.openSubtitlesApiKey
+        },
+        // 账号会话与权益缓存属于本机登录状态，不随备份迁移
+        auth: current.auth,
+        entitlement: current.entitlement
       })
       store.flush()
       return 'ok'
@@ -1026,21 +1123,90 @@ function createWindow(): void {
   win.on('maximize', () => win.webContents.send('window:maximize-changed', true))
   win.on('unmaximize', () => win.webContents.send('window:maximize-changed', false))
 
+  // 主窗口只允许停留在应用自己的页面：拖入文件/被诱导跳转都会让外部页面拿到 preload 暴露的 window.api
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!isAppPageUrl(url)) event.preventDefault()
+  })
+
   if (process.env.ELECTRON_RENDERER_URL) {
     win.loadURL(process.env.ELECTRON_RENDERER_URL + '/#/browse')
   } else {
-    win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), { hash: '/browse' })
+    win.loadFile(rendererIndexPath, { hash: '/browse' })
   }
 }
 
-app.whenReady().then(() => {
+const rendererIndexPath = path.join(__dirname, '..', 'renderer', 'index.html')
+const webviewPreloadPath = path.join(__dirname, '..', 'preload', 'webview-preload.js')
+
+function isAppPageUrl(url: string): boolean {
+  const devUrl = process.env.ELECTRON_RENDERER_URL
+  if (devUrl) return url === devUrl || url.startsWith(devUrl.replace(/\/+$/, '') + '/')
+  const indexUrl = pathToFileURL(rendererIndexPath).href
+  return url === indexUrl || url.startsWith(indexUrl + '#') || url.startsWith(indexUrl + '?')
+}
+
+function openExternalHttp(value: string): void {
+  try {
+    const url = new URL(value)
+    if (url.protocol === 'https:' || url.protocol === 'http:') void shell.openExternal(url.toString())
+  } catch {
+    // 非法 URL 不打开。
+  }
+}
+
+/**
+ * 统一加固所有 webContents（主窗口与 webview guest）：
+ * - 禁止应用内弹新窗口（新窗口会继承带 preload 的配置）：主窗口的外链交给系统浏览器，guest 弹窗直接拒绝；
+ * - webview 只能以固定的 preload 与安全的 webPreferences 挂载，且只能加载 http(s) 页面。
+ */
+function hardenWebContents(): void {
+  app.on('web-contents-created', (_event, contents) => {
+    contents.setWindowOpenHandler(({ url }) => {
+      if (contents.getType() !== 'webview') openExternalHttp(url)
+      return { action: 'deny' }
+    })
+    contents.on('will-attach-webview', (event, webPreferences, params) => {
+      const src = String(params.src ?? '')
+      if (src && src !== 'about:blank' && !/^https?:\/\//i.test(src)) {
+        event.preventDefault()
+        return
+      }
+      webPreferences.preload = webviewPreloadPath
+      webPreferences.nodeIntegration = false
+      webPreferences.nodeIntegrationInSubFrames = false
+      webPreferences.contextIsolation = true
+      webPreferences.sandbox = true
+      webPreferences.webSecurity = true
+      webPreferences.allowRunningInsecureContent = false
+    })
+  })
+}
+
+// 再次启动应用时聚焦已有窗口（第二个实例在拿不到单实例锁时已退出）
+app.on('second-instance', () => {
+  if (!mainWin) return
+  if (mainWin.isMinimized()) mainWin.restore()
+  mainWin.focus()
+})
+
+app.whenReady().then(async () => {
+  if (!gotSingleInstanceLock) return
+  try {
+    store = await Store.open(dataFile, secretCodec)
+  } catch (e) {
+    // 兜底：不解密也要能启动（密文字段原样保留，不会被覆盖成空）
+    console.error('[ytensub] 打开数据文件时解密失败:', e)
+    store = new Store(dataFile)
+  }
+  applyThemeSource(store.getSettings().theme)
+  hardenWebContents()
   // 与 electron-builder 的 appId 一致：Windows 任务栏分组/通知才用应用图标而不是 Electron 默认图标
   if (process.platform === 'win32') app.setAppUserModelId('com.ytensub.app')
   protocol.handle('ytensub-media', async (request) => {
-    const requestedPath = new URL(request.url).searchParams.get('path')
-    if (!requestedPath) return new Response('Bad request', { status: 400 })
-    const resolvedPath = path.resolve(requestedPath)
-    if (!allowedLocalMedia.has(resolvedPath)) return new Response('Not found', { status: 404 })
+    const token = new URL(request.url).searchParams.get('id')
+    if (!token) return new Response('Bad request', { status: 400 })
+    const resolvedPath = mediaPathByToken.get(token)
+    if (!resolvedPath) return new Response('Not found', { status: 404 })
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return new Response('Method not allowed', { status: 405 })
     }
@@ -1172,15 +1338,21 @@ function setupAutoUpdater(): void {
 }
 
 app.on('window-all-closed', () => {
+  if (!store) {
+    app.quit()
+    return
+  }
   store.flush()
   captionsCache.flush()
   vocabVisuals.flush()
   if (process.platform !== 'darwin') app.quit()
 })
 
-  let resourceShutdownComplete = false
+let resourceShutdownComplete = false
 let resourceShutdownStarted = false
 app.on('before-quit', (event) => {
+  // 未拿到单实例锁的第二个实例从未加载数据：不能把它的空/旧缓存写回磁盘
+  if (!gotSingleInstanceLock || !store) return
   store.flush()
   captionsCache.flush()
   vocabVisuals.flush()

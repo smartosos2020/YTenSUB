@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { Store } from '../src/main/store'
+import { describe, expect, it, vi } from 'vitest'
+import { Store, type SecretCodec } from '../src/main/store'
 import { REVIEW_INTERVALS_MS } from '../src/shared/types'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -186,5 +186,142 @@ describe('Store', () => {
     fs.writeFileSync(file, 'corrupted!!!', 'utf8')
     const store2 = new Store(file)
     expect(store2.listVocab().map((v) => v.text)).toEqual(['backup'])
+  })
+})
+
+describe('Store 敏感字段与删除标记', () => {
+  // 假 codec：可逆编码，模拟 safeStorage 的异步 API
+  const codec: SecretCodec = {
+    encrypt: async (plain: string) => Buffer.from('sealed:' + plain).toString('base64'),
+    decrypt: async (encoded: string) => {
+      const raw = Buffer.from(encoded, 'base64').toString()
+      if (!raw.startsWith('sealed:')) throw new Error('foreign key')
+      return { plain: raw.slice('sealed:'.length), reencrypt: false }
+    }
+  }
+  const word = (text: string) => ({
+    text,
+    translation: 't',
+    videoId: 'v1',
+    videoTitle: 't',
+    timestamp: 0,
+    sentence: ''
+  })
+
+  it('API Key 与账号 token 落盘加密，读回解密；旧版明文数据照常读取', async () => {
+    const { file } = makeStore()
+    fs.writeFileSync(file, JSON.stringify({ settings: { llm: { apiKey: 'sk-legacy' } }, auth: { email: 'a@b.c', token: 'tok-legacy' } }))
+    const store = await Store.open(file, codec)
+    expect(store.getSettings().llm.apiKey).toBe('sk-legacy')
+    store.setSettings({ openSubtitlesApiKey: 'os-key' })
+    await store.flushSettled()
+    const disk = fs.readFileSync(file, 'utf8')
+    expect(disk).not.toContain('sk-legacy')
+    expect(disk).not.toContain('tok-legacy')
+    expect(disk).not.toContain('os-key')
+    expect(disk).toContain('enc:v1:')
+    const restored = await Store.open(file, codec)
+    expect(restored.getSettings().llm.apiKey).toBe('sk-legacy')
+    expect(restored.getSettings().openSubtitlesApiKey).toBe('os-key')
+    expect(restored.getAuth()).toEqual({ email: 'a@b.c', token: 'tok-legacy' })
+  })
+
+  it('暂不可解密时保留密文不清空；别处来的密文解不开才按未配置处理', async () => {
+    const { file } = makeStore()
+    const store = await Store.open(file, codec)
+    store.setSettings({ llm: { ...store.getSettings().llm, apiKey: 'sk-1' } })
+    await store.flushSettled()
+    const unavailable = await Store.open(file, { encrypt: async () => null, decrypt: async () => null })
+    unavailable.setSettings({ proxy: 'x' })
+    await unavailable.flushSettled()
+    expect((await Store.open(file, codec)).getSettings().llm.apiKey).toBe('sk-1')
+
+    const foreign = await Store.open(file, {
+      encrypt: codec.encrypt,
+      decrypt: async () => {
+        throw new Error('bad')
+      }
+    })
+    expect(foreign.getSettings().llm.apiKey).toBe('')
+  })
+
+  it('定时落盘等加密完成再写；退出时加密未完成则沿用上次密文，绝不写明文', async () => {
+    vi.useFakeTimers()
+    try {
+      const { file } = makeStore()
+      let release: () => void = () => {}
+      let slow = false
+      const gated: SecretCodec = {
+        encrypt: async (plain) => {
+          if (slow) await new Promise<void>((resolve) => (release = resolve))
+          return codec.encrypt(plain)
+        },
+        decrypt: codec.decrypt
+      }
+      const store = await Store.open(file, gated)
+      store.setSettings({ llm: { ...store.getSettings().llm, apiKey: 'sk-old' } })
+      await vi.runAllTimersAsync()
+      expect(fs.readFileSync(file, 'utf8')).toContain('enc:v1:')
+
+      slow = true
+      store.setSettings({ llm: { ...store.getSettings().llm, apiKey: 'sk-new' } })
+      await vi.advanceTimersByTimeAsync(400)
+      // 防抖到期但加密未完成：不落盘明文
+      expect(fs.readFileSync(file, 'utf8')).not.toContain('sk-new')
+      // 此时退出：强制落盘沿用旧密文
+      store.flush()
+      expect(fs.readFileSync(file, 'utf8')).not.toContain('sk-new')
+      expect((await Store.open(file, codec)).getSettings().llm.apiKey).toBe('sk-old')
+
+      // 加密完成后自动补写新密文
+      release()
+      await vi.runAllTimersAsync()
+      const disk = fs.readFileSync(file, 'utf8')
+      expect(disk).not.toContain('sk-new')
+      expect((await Store.open(file, codec)).getSettings().llm.apiKey).toBe('sk-new')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('系统密钥轮换（reencrypt）后重新加密落盘', async () => {
+    const { file } = makeStore()
+    const v1 = await Store.open(file, codec)
+    v1.setSettings({ openSubtitlesApiKey: 'os-rot' })
+    await v1.flushSettled()
+    // 新密钥加的密文带不同标记，便于确认确实改写了
+    const rotating: SecretCodec = {
+      encrypt: async (plain) => Buffer.from('sealed:' + plain).toString('base64') + '#k2',
+      decrypt: async (encoded) => {
+        const result = await codec.decrypt(encoded.replace(/#k2$/, ''))
+        return result && { ...result, reencrypt: !encoded.endsWith('#k2') }
+      }
+    }
+    const v2 = await Store.open(file, rotating)
+    expect(v2.getSettings().openSubtitlesApiKey).toBe('os-rot')
+    await v2.flushSettled()
+    expect(fs.readFileSync(file, 'utf8')).toContain('#k2')
+    expect((await Store.open(file, rotating)).getSettings().openSubtitlesApiKey).toBe('os-rot')
+  })
+
+  it('备份导出不含密钥、会话与权益缓存', () => {
+    const { store } = makeStore()
+    store.setSettings({ openSubtitlesApiKey: 'os', llm: { ...store.getSettings().llm, apiKey: 'sk' } })
+    store.setAuth({ email: 'a@b.c', token: 'tok' })
+    const backup = store.exportForBackup()
+    expect(backup.settings.llm.apiKey).toBe('')
+    expect(backup.settings.openSubtitlesApiKey).toBe('')
+    expect(backup.auth).toBeNull()
+    expect(backup.entitlement).toBeNull()
+    expect(store.getSettings().llm.apiKey).toBe('sk')
+  })
+
+  it('删除生词记录删除标记，重新添加后不受旧标记影响', () => {
+    const { store, file } = makeStore()
+    const added = store.addVocab(word('Gone'))
+    store.removeVocab(added.id)
+    expect(store.listVocabTombstones().map((t) => t.key)).toEqual(['gone'])
+    store.flush()
+    expect(new Store(file).listVocabTombstones()).toHaveLength(1)
   })
 })
