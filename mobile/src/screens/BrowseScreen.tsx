@@ -22,7 +22,6 @@ import {
   watchUrl
 } from '../lib/webview-bridge'
 import { useTheme } from '../lib/theme'
-import { MoonIcon, SunIcon } from '../components/icons'
 import { BgPlayer, onMediaAction } from '../../modules/bg-player'
 
 const HOME = 'https://www.youtube.com'
@@ -88,7 +87,7 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
   const [showZh, setShowZh] = useState(true)
   // 当前视频是否已收藏
   const [isFav, setIsFav] = useState(false)
-  const { dark, colors, toggle } = useTheme()
+  const { dark, colors } = useTheme()
   // 扩缩箭头旋转动画（0=指下/展开，1=旋转180°/收起）
   const chevAnim = useRef(new Animated.Value(0)).current
   // 展开时网页/字幕各保留至少 10%；收起仍允许网页占满，重新展开恢复拖动位置。
@@ -539,16 +538,6 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
           </View>
         </View>
         <View style={styles.optRight}>
-          <TouchableOpacity
-            onPress={toggle}
-            activeOpacity={0.8}
-            style={[
-              styles.themePill,
-              { backgroundColor: dark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.06)', borderColor: colors.border }
-            ]}
-          >
-            {dark ? <MoonIcon size={15} color={colors.text} /> : <SunIcon size={15} color={colors.text} />}
-          </TouchableOpacity>
           <View
             style={[
               styles.seg,
@@ -652,14 +641,6 @@ const styles = StyleSheet.create({
   dragHandle: { width: 72, height: 26, alignItems: 'center', justifyContent: 'center' },
   dragGrip: { width: 36, height: 4, borderRadius: 2, opacity: 0.45 },
   optRight: { flexDirection: 'row', alignItems: 'center', gap: 8, zIndex: 1 },
-  themePill: {
-    borderRadius: 999,
-    borderWidth: 1,
-    height: 26,
-    paddingHorizontal: 8,
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
   seg: {
     position: 'relative',
     flexDirection: 'row',

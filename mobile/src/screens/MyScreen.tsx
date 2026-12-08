@@ -24,7 +24,7 @@ import {
   submitChannel
 } from '../lib/auth'
 import { isPaidPlan, loadEntitlementCache, sessionPlan } from '../lib/entitlement'
-import { ThemeColors, useTheme } from '../lib/theme'
+import { ThemeColors, ThemeMode, useTheme } from '../lib/theme'
 import { estimateLevelFromAnswers, LevelAnswer, LEVEL_TEST_WORDS } from '../../../src/shared/level-test'
 import { RefreshIcon } from '../components/icons'
 
@@ -42,7 +42,7 @@ function fmtExpires(at: number | null): string {
  * tab 切换重新挂载即重新读 authCache / 权益缓存，无需额外刷新动作。
  */
 export default function MyScreen(): React.JSX.Element {
-  const { dark, colors } = useTheme()
+  const { dark, colors, mode, setMode } = useTheme()
   const styles = useMemo(() => makeStyles(colors, dark), [colors, dark])
   const [session, setSession] = useState<AuthSession | null>(authCache.session)
   const [entitlement, setEntitlement] = useState<Entitlement | null>(authCache.entitlement)
@@ -371,6 +371,32 @@ export default function MyScreen(): React.JSX.Element {
           )}
           {msg ? <Text style={[styles.msg, !msg.ok && styles.msgErr]}>{msg.text}</Text> : null}
         </View>
+        {/* 外观：跟随系统 / 夜间 / 白天 */}
+        <View style={styles.card}>
+          <View style={styles.cardTitleRow}>
+            <View style={styles.cardTitleLeft}>
+              <View style={styles.accentBar} />
+              <Text style={styles.cardTitle}>外观</Text>
+            </View>
+          </View>
+          <View style={styles.modeSeg}>
+            {THEME_MODES.map((o) => {
+              const active = mode === o.value
+              return (
+                <TouchableOpacity
+                  key={o.value}
+                  activeOpacity={0.8}
+                  onPress={() => setMode(o.value)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  style={[styles.modeItem, active && styles.modeItemActive]}
+                >
+                  <Text style={[styles.modeText, active && styles.modeTextActive]}>{o.label}</Text>
+                </TouchableOpacity>
+              )
+            })}
+          </View>
+        </View>
         {/* C1 自定义频道订阅（pro 起；审核通过后随下次内容更新进精选） */}
         <View style={styles.card}>
           <View style={styles.cardTitleRow}>
@@ -484,6 +510,12 @@ export default function MyScreen(): React.JSX.Element {
 // 夜间按设计稿 Apple Midnight Glass（docs-internal/DESIGN-apple-midnight-glass.md）：
 // 近黑底 #0c0d10；玻璃卡 = 半透明底 rgba(28,30,36,0.72) + 0.5~1px 细描边模拟（RN 不支持
 // backdrop-filter 模糊，且不加 expo-blur 原生依赖）；主按钮 accent 胶囊。日间逐项沿用旧版样式值。
+const THEME_MODES: { value: ThemeMode; label: string }[] = [
+  { value: 'system', label: '跟随系统' },
+  { value: 'dark', label: '夜间' },
+  { value: 'light', label: '白天' }
+]
+
 const makeStyles = (c: ThemeColors, dark: boolean) =>
   StyleSheet.create({
   container: { flex: 1, backgroundColor: dark ? '#0c0d10' : c.bg },
@@ -504,6 +536,17 @@ const makeStyles = (c: ThemeColors, dark: boolean) =>
     padding: 14,
     marginTop: dark ? 12 : 8 // 设计稿 gutter 12px
   },
+  modeSeg: {
+    flexDirection: 'row',
+    marginTop: 10,
+    padding: 2,
+    borderRadius: 10,
+    backgroundColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'
+  },
+  modeItem: { flex: 1, paddingVertical: 8, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  modeItemActive: { backgroundColor: c.accent },
+  modeText: { color: c.subtext, fontSize: 13, fontWeight: '500' },
+  modeTextActive: { color: '#fff', fontWeight: '600' },
   cardTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   cardTitleLeft: { flexDirection: 'row', alignItems: 'center' },
   accentBar: {
