@@ -103,7 +103,8 @@ export default function TitleBar({
       e.preventDefault()
       const value = e.currentTarget.value
       if (!onBrowse) navigate('/browse')
-      browseActions()?.open(value)
+      // 空输入只切到浏览页，不重新打开首页
+      if (value.trim() !== '') browseActions()?.open(value)
       setDraft(null)
       e.currentTarget.blur()
     } else if (e.key === 'Escape') {

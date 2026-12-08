@@ -99,6 +99,7 @@ vi.mock('../src/renderer/src/hooks/useLocalAudioFallback', () => ({
 
 const { act, cleanup, fireEvent, render } = await import('@testing-library/react')
 const { default: App } = await import('../src/renderer/src/App')
+const { VOCAB_CHANGED_EVENT } = await import('../src/renderer/src/api')
 
 beforeEach(() => {
   window.location.hash = '/browse'
@@ -111,7 +112,7 @@ describe('App 冒烟', () => {
   it('切换菜单只暂停本地视频，返回后保留同一个播放器、进度和字幕', async () => {
     const view = render(<MantineProvider><App /></MantineProvider>)
     expect(view.getByRole('banner')).toBeTruthy()
-    expect(view.container.querySelector('.sidebar')).toBeTruthy()
+    expect(view.getByRole('navigation', { name: '主菜单' })).toBeTruthy()
     await act(async () => { fireEvent.click(view.getByRole('link', { name: '本地' })) })
     // 本地页按路由懒加载：等页面块加载完再点
     const openButton = await view.findByRole('button', { name: '打开视频' })
@@ -307,6 +308,85 @@ describe('App 冒烟', () => {
     } finally {
       apiMock.settingsGet.mockImplementation(async () => ({ ...DEFAULT_SETTINGS }))
       apiMock.settingsSet.mockImplementation(async (p: unknown) => p)
+    }
+  })
+
+  it('空地址栏回车只切到浏览页，不加载任何网址', async () => {
+    const view = render(<MantineProvider><App /></MantineProvider>)
+    await act(async () => { await Promise.resolve() })
+    const webview = view.container.querySelector('webview') as unknown as HTMLElement
+    const loadURL = vi.fn(async () => undefined)
+    Object.assign(webview, {
+      loadURL,
+      getURL: () => 'https://www.youtube.com/watch?v=ZZZZZZZZZZZ',
+      isLoading: () => false,
+      insertCSS: vi.fn(async () => ''),
+      executeJavaScript: vi.fn(async () => undefined)
+    })
+    await act(async () => { webview.dispatchEvent(new Event('dom-ready')) })
+
+    await act(async () => { fireEvent.click(view.getByRole('link', { name: '收藏' })) })
+    const address = view.getByPlaceholderText('搜索 YouTube 或粘贴视频链接')
+    await act(async () => {
+      fireEvent.focus(address)
+      fireEvent.keyDown(address, { key: 'Enter' })
+    })
+    expect(view.getByRole('link', { name: '浏览' }).getAttribute('aria-current')).toBe('page')
+    expect(loadURL).not.toHaveBeenCalledWith('https://www.youtube.com')
+    expect(loadURL).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it('复习项显示到期角标，生词变化事件后重算', async () => {
+    apiMock.vocabList.mockImplementation(
+      async () =>
+        [{ translation: '', text: 'a' }, { translation: '', text: 'b', reviewDue: 0 }, { translation: '', text: 'c', reviewDue: Date.now() + 1e9 }] as never[]
+    )
+    try {
+      const view = render(<MantineProvider><App /></MantineProvider>)
+      await act(async () => { await Promise.resolve() })
+      expect(view.getByRole('link', { name: /复习/ }).textContent).toContain('2')
+
+      apiMock.vocabList.mockImplementation(
+        async () =>
+          [{ translation: '', text: 'a', reviewDue: Date.now() + 1e9 }, { translation: '', text: 'c', reviewDue: Date.now() + 1e9 }] as never[]
+      )
+      await act(async () => { window.dispatchEvent(new Event(VOCAB_CHANGED_EVENT)) })
+      expect(view.getByRole('link', { name: /复习/ }).textContent).not.toMatch(/\d/)
+      view.unmount()
+    } finally {
+      apiMock.vocabList.mockImplementation(async () => [])
+    }
+  })
+
+  it('标题栏收起按钮让主菜单带 data-collapsed，且侧栏内没有第二个收起按钮', async () => {
+    const view = render(<MantineProvider><App /></MantineProvider>)
+    await act(async () => { await Promise.resolve() })
+    const nav = view.getByRole('navigation', { name: '主菜单' })
+    expect(nav.getAttribute('data-collapsed')).not.toBe('true')
+    expect(view.getAllByRole('button', { name: '收起菜单' })).toHaveLength(1)
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: '收起菜单' })) })
+    expect(view.getByRole('navigation', { name: '主菜单' }).getAttribute('data-collapsed')).toBe('true')
+    view.unmount()
+  })
+
+  it('更新按钮只在有更新时出现，设置入口与我的入口始终在', async () => {
+    let onAvail: () => void = () => {}
+    apiMock.onUpdateAvailable.mockImplementation(((cb: () => void) => {
+      onAvail = cb
+      return () => {}
+    }) as never)
+    try {
+      const view = render(<MantineProvider><App /></MantineProvider>)
+      await act(async () => { await Promise.resolve() })
+      expect(view.queryByRole('button', { name: /更新/ })).toBeNull()
+      expect(view.getByRole('link', { name: '设置' })).toBeTruthy()
+      expect(view.getByRole('link', { name: '我的' })).toBeTruthy()
+      await act(async () => { onAvail() })
+      expect(view.getByRole('button', { name: /更新/ })).toBeTruthy()
+      view.unmount()
+    } finally {
+      apiMock.onUpdateAvailable.mockImplementation((() => () => {}) as never)
     }
   })
 })

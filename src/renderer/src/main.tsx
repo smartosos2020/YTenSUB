@@ -3,7 +3,7 @@ import ReactDOM from 'react-dom/client'
 import { createTheme, MantineProvider } from '@mantine/core'
 import App from './App'
 import { api, SETTINGS_CHANGED_EVENT } from './api'
-import { applyTheme, resolveTheme } from './theme'
+import { applyTheme, readThemeCache, resolveTheme } from './theme'
 import { loadLemmatizer } from './lemma'
 // 样式总入口：Tailwind、Inter、Mantine（mantine 层）、旧样式表（legacy 层）
 import './styles/index.css'
@@ -30,9 +30,14 @@ const mantineTheme = createTheme({
   defaultRadius: 'md'
 })
 
+// 上次应用的主题（没有则跟随系统 + 蓝色）：首帧前就写好，避免启动时明暗/强调色跳变
+const initialTheme = readThemeCache() ?? { theme: 'system' as const, accent: 'blue' }
+
 /** 应用主题（夜/日/跟随系统）同步到 Mantine 的 colorScheme */
 function Root(): JSX.Element {
-  const [scheme, setScheme] = useState<'dark' | 'light'>('dark')
+  const [scheme, setScheme] = useState<'dark' | 'light'>(() =>
+    resolveTheme(initialTheme.theme) === 'night' ? 'dark' : 'light'
+  )
   useEffect(() => {
     const sync = (): void => {
       // 应用 night/day → Mantine dark/light
@@ -56,9 +61,9 @@ function Root(): JSX.Element {
   )
 }
 
-// 首帧前先按默认设置（跟随系统 + 蓝色）写好主题变量，新外壳的 --yt-* 颜色第一帧就有值；
+// 首帧前先写好主题变量，新外壳的 --yt-* 颜色第一帧就有值；
 // App 读到用户设置后再按实际选择重新应用
-applyTheme('system', 'blue')
+applyTheme(initialTheme.theme, initialTheme.accent)
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

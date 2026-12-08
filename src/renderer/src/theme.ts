@@ -52,6 +52,23 @@ const ACCENT_VARS: Record<string, { night: AccentSet; day: AccentSet }> = {
   }
 }
 
+/** 上次应用的主题组合：下次启动首帧前读取，避免先按默认值渲染再跳变 */
+export const THEME_CACHE_KEY = 'ytensub:theme-cache'
+
+export function readThemeCache(): { theme: Theme; accent: string } | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(THEME_CACHE_KEY) ?? 'null') as {
+      theme?: unknown
+      accent?: unknown
+    } | null
+    if (!v || typeof v.accent !== 'string') return null
+    if (v.theme !== 'night' && v.theme !== 'day' && v.theme !== 'system') return null
+    return { theme: v.theme, accent: v.accent }
+  } catch {
+    return null
+  }
+}
+
 /** 把主题和强调色写到 <html>：data-theme 切换明暗变量组，accent 覆盖强调色系 */
 export function applyTheme(theme: Theme, accent?: string): void {
   const resolved = resolveTheme(theme)
@@ -68,4 +85,9 @@ export function applyTheme(theme: Theme, accent?: string): void {
     el.style.setProperty(name, value)
   }
   el.style.colorScheme = resolved === 'night' ? 'dark' : 'light'
+  try {
+    localStorage.setItem(THEME_CACHE_KEY, JSON.stringify({ theme, accent: accent ?? 'blue' }))
+  } catch {
+    // 存储不可用时只是下次启动少一次预热
+  }
 }
