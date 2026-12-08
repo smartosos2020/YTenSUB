@@ -49,7 +49,6 @@ async function openPlayer() {
   const view = render(<TooltipProvider><LocalPage isActive /></TooltipProvider>)
   await act(async () => {})
   await act(async () => { fireEvent.click(view.getByRole('button', { name: '打开视频' })) })
-  fireEvent.click(view.getByRole('button', { name: /开始播放/ }))
   const video = view.container.querySelector('video')!
   let paused = false
   const play = vi.fn(async () => { paused = false })
@@ -69,6 +68,25 @@ async function advance(ms: number): Promise<void> {
 }
 
 describe('本地播放器交互', () => {
+  it('从对话框选中视频后直接播放，不再停在“开始播放”', async () => {
+    const view = render(<TooltipProvider><LocalPage isActive /></TooltipProvider>)
+    await act(async () => {})
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: '打开视频' })) })
+    const video = view.container.querySelector('video')
+    expect(video).not.toBeNull()
+    expect(video!.autoplay).toBe(true)
+    expect(view.queryByRole('button', { name: /开始播放/ })).toBeNull()
+  })
+
+  it('重新选中正在播放的同一个视频：从头开始并继续播放', async () => {
+    const { getByRole, video, play } = await openPlayer()
+    Object.defineProperty(video, 'readyState', { configurable: true, get: () => 4 })
+    video.currentTime = 50
+    await act(async () => { fireEvent.click(getByRole('button', { name: '打开视频' })) })
+    expect(video.currentTime).toBe(0)
+    expect(play).toHaveBeenCalledTimes(1)
+  })
+
   it('默认搜索词包含剧名和季集，点击搜索才发送完整搜索词', async () => {
     const video = await apiMock.localPickVideo()
     apiMock.localPickVideo.mockResolvedValueOnce({

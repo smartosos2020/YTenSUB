@@ -136,9 +136,8 @@ export default function LocalPage({ isActive = true, openRequest }: {
   }, [])
   const [localVolume, setLocalVolume] = useState(1)
   const [localMuted, setLocalMuted] = useState(false)
-  const [playbackRequested, setPlaybackRequested] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
-  const audioState = useLocalAudioFallback(videoRef, media?.url ?? null, playbackRequested)
+  const audioState = useLocalAudioFallback(videoRef, media?.url ?? null)
 
   const shiftedCues = useMemo(
     () => cues.map((cue) => ({ ...cue, start: Math.max(0, cue.start + subtitleOffset) })),
@@ -167,13 +166,12 @@ export default function LocalPage({ isActive = true, openRequest }: {
     adjustZhOffset
   } = useZhSubtitles(shiftedCues)
 
-  // 视频还没加载（未开始播放）时先开始播放，加载后再跳
+  // 视频元数据还没加载时先记下目标，onLoadedMetadata 里再跳
   const seek = useCallback((nextTime: number): void => {
     const target = Math.max(0, nextTime)
     const video = videoRef.current
     if (!video || video.readyState === 0) {
       pendingSeekRef.current = target
-      setPlaybackRequested(true)
       return
     }
     video.currentTime = target
@@ -185,11 +183,7 @@ export default function LocalPage({ isActive = true, openRequest }: {
     seek,
     togglePlay: () => {
       const video = videoRef.current
-      // 未开始播放：等同点"开始播放"
-      if (!video) {
-        if (currentMediaRef.current) setPlaybackRequested(true)
-        return
-      }
+      if (!video) return
       // 用户亲手切换（同单击画面）：取消悬停取词 / 查词卡挂起的自动恢复
       hoverPausedRef.current = false
       resumeOnCloseRef.current = false
@@ -343,7 +337,9 @@ export default function LocalPage({ isActive = true, openRequest }: {
     }
   }, [cues.length, downloadCandidate, media, query, searching])
 
-  const loadVideo = useCallback(async (picked: LocalVideoFile, autoplay: boolean): Promise<void> => {
+  // 选中即播放：对话框、播放列表、下载完成打开都一样。<video> 走 ytensub-media:// 的 Range 按需读取，
+  // 大文件也只读用到的片段；AC3/DTS 兼容音轨仍等 play 事件后才检查（见 useLocalAudioFallback）
+  const loadVideo = useCallback(async (picked: LocalVideoFile): Promise<void> => {
     cancelHoverClose()
     cancelVideoClick()
     popupOpenRef.current = false
@@ -353,15 +349,14 @@ export default function LocalPage({ isActive = true, openRequest }: {
     clickPlaybackRef.current = null
     if (currentMediaRef.current?.path === picked.path && videoRef.current?.readyState) {
       videoRef.current.currentTime = 0
-      if (autoplay) void videoRef.current.play()
+      void videoRef.current.play().catch(() => {})
     }
     currentMediaRef.current = picked
     setMedia(picked)
     setSearching(false)
     setDownloadingId(null)
-    setPlaybackRequested(autoplay)
     pendingSeekRef.current = null
-    // 新视频：关单句循环、倍速回到 1×；还没开始播放，<video> 的 play 事件会再报告播放状态
+    // 新视频：关单句循环、倍速回到 1×；<video> 的 play 事件会再报告播放状态
     newVideo()
     onTick({ time: 0, paused: true })
     hoverPausedRef.current = false
@@ -391,7 +386,7 @@ export default function LocalPage({ isActive = true, openRequest }: {
     if (!isActive || !request?.downloadedVideo || !request.downloadRequest || openedDownloadRef.current === request.downloadRequest) return
     openedDownloadRef.current = request.downloadRequest
     ++videoOpenRequestRef.current
-    void loadVideo(request.downloadedVideo, true).catch((error) => setStatus(errorMessage(error)))
+    void loadVideo(request.downloadedVideo).catch((error) => setStatus(errorMessage(error)))
   }, [openRequest, isActive, loadVideo])
 
   const openVideo = async (): Promise<void> => {
@@ -399,7 +394,7 @@ export default function LocalPage({ isActive = true, openRequest }: {
     setOpeningVideoPath(null)
     try {
       const picked = await api.localPickVideo()
-      if (picked && videoOpenRequestRef.current === request) await loadVideo(picked, false)
+      if (picked && videoOpenRequestRef.current === request) await loadVideo(picked)
     } catch (error) {
       if (videoOpenRequestRef.current === request) setStatus(errorMessage(error))
     }
@@ -411,7 +406,7 @@ export default function LocalPage({ isActive = true, openRequest }: {
     setStatus('正在打开视频…')
     try {
       const picked = await api.localPlaylistOpenVideo(filePath)
-      if (videoOpenRequestRef.current === request) await loadVideo(picked, true)
+      if (videoOpenRequestRef.current === request) await loadVideo(picked)
     } catch (error) {
       if (videoOpenRequestRef.current === request) setStatus(`打开视频失败：${errorMessage(error)}`)
     } finally {
@@ -715,7 +710,7 @@ export default function LocalPage({ isActive = true, openRequest }: {
             className="local-video-wrap relative grid min-h-40 flex-[1_1_0] place-items-center overflow-hidden bg-[#050607] [&:fullscreen]:h-full [&:fullscreen]:w-full"
             ref={videoWrapRef}
           >
-            {media && playbackRequested ? (
+            {media ? (
               <video
                 ref={videoRef}
                 className="local-video block h-full max-h-full min-h-0 w-full object-contain [&::-webkit-media-controls-fullscreen-button]:hidden"
@@ -756,7 +751,7 @@ export default function LocalPage({ isActive = true, openRequest }: {
               <button
                 type="button"
                 className="local-empty group flex flex-col items-center gap-3 px-12 py-8 text-white/90 outline-none"
-                onClick={media ? () => setPlaybackRequested(true) : () => void openVideo()}
+                onClick={() => void openVideo()}
               >
                 <span
                   aria-hidden="true"
@@ -764,7 +759,7 @@ export default function LocalPage({ isActive = true, openRequest }: {
                 >
                   <Play className="ml-0.5 size-6 fill-current" />
                 </span>
-                <b className="text-base font-medium">{media ? '开始播放' : '打开本地视频'}</b>
+                <b className="text-base font-medium">打开本地视频</b>
               </button>
             )}
             {media && (
@@ -791,7 +786,7 @@ export default function LocalPage({ isActive = true, openRequest }: {
                 onPositionChange={saveCaptionPosition}
               />
             )}
-            {media && playbackRequested && (
+            {media && (
               <div className="local-fullscreen-button absolute top-3 right-3 z-30">
                 <IconButton
                   label={isFullscreen ? '退出全屏' : '全屏'}

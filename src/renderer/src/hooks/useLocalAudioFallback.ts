@@ -41,14 +41,13 @@ export function audioSchedulePoint(options: {
  */
 export function useLocalAudioFallback(
   videoRef: RefObject<HTMLVideoElement | null>,
-  mediaUrl: string | null,
-  enabled = true
+  mediaUrl: string | null
 ): LocalAudioState {
   const [state, setState] = useState<LocalAudioState>({ kind: 'idle', label: '' })
 
   useEffect(() => {
     const video = videoRef.current
-    if (!enabled || !mediaUrl || !video) {
+    if (!mediaUrl || !video) {
       setState({ kind: 'idle', label: '' })
       return
     }
@@ -244,8 +243,7 @@ export function useLocalAudioFallback(
       }
     }
 
-    // Do not inspect multi-gigabyte MKV files as soon as they are selected.
-    // Chromium and Mediabunny should start reading only after the user presses play.
+    // 等 <video> 真正开始播放再用 Mediabunny 检查音轨：格式不支持、加载失败的视频不必多读一遍文件。
     const initializeOnPlay = (): void => {
       initialization ??= initialize()
     }
@@ -268,7 +266,7 @@ export function useLocalAudioFallback(
       input?.dispose()
       void context?.close()
     }
-  }, [enabled, mediaUrl, videoRef])
+  }, [mediaUrl, videoRef])
 
   return state
 }

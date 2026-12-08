@@ -117,7 +117,6 @@ describe('App 冒烟', () => {
     // 本地页按路由懒加载：等页面块加载完再点
     const openButton = await view.findByRole('button', { name: '打开视频' })
     await act(async () => { fireEvent.click(openButton) })
-    fireEvent.click(view.getByRole('button', { name: /开始播放/ }))
     const video = view.container.querySelector('video')!
     let paused = false
     const pause = vi.fn(() => { paused = true })
