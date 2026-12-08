@@ -509,7 +509,8 @@ export default function MyScreen(): React.JSX.Element {
 
 // 夜间按设计稿 Apple Midnight Glass（docs-internal/DESIGN-apple-midnight-glass.md）：
 // 近黑底 #0c0d10；玻璃卡 = 半透明底 rgba(28,30,36,0.72) + 0.5~1px 细描边模拟（RN 不支持
-// backdrop-filter 模糊，且不加 expo-blur 原生依赖）；主按钮 accent 胶囊。日间逐项沿用旧版样式值。
+// backdrop-filter 模糊，且不加 expo-blur 原生依赖）；主按钮 accent 胶囊。
+// 日间只换颜色：字号、间距、圆角、描边粗细与夜间完全一致，切换外观时页面不跳动。
 const THEME_MODES: { value: ThemeMode; label: string }[] = [
   { value: 'system', label: '跟随系统' },
   { value: 'dark', label: '夜间' },
@@ -521,20 +522,20 @@ const makeStyles = (c: ThemeColors, dark: boolean) =>
   container: { flex: 1, backgroundColor: dark ? '#0c0d10' : c.bg },
   header: {
     color: dark ? '#f5f5f7' : c.text,
-    fontSize: dark ? 24 : 18,
-    fontWeight: dark ? '700' : '600',
-    letterSpacing: dark ? -0.48 : 0, // 设计稿 -0.02em × 24px
+    fontSize: 24,
+    fontWeight: '700',
+    letterSpacing: -0.48, // 设计稿 -0.02em × 24px
     padding: 14,
     paddingBottom: 4
   },
-  body: { flex: 1, paddingHorizontal: dark ? 14 : 12 },
+  body: { flex: 1, paddingHorizontal: 14 },
   card: {
     backgroundColor: dark ? 'rgba(28,30,36,0.72)' : c.card,
-    borderRadius: dark ? 16 : 8,
-    borderWidth: dark ? 1 : 0,
-    borderColor: 'rgba(255,255,255,0.08)',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
     padding: 14,
-    marginTop: dark ? 12 : 8 // 设计稿 gutter 12px
+    marginTop: 12 // 设计稿 gutter 12px
   },
   modeSeg: {
     flexDirection: 'row',
@@ -559,21 +560,21 @@ const makeStyles = (c: ThemeColors, dark: boolean) =>
   sideLabel: { color: dark ? '#8e8e93' : c.subtext, fontSize: 11 },
   cardTitle: {
     color: dark ? '#f5f5f7' : c.text,
-    fontSize: dark ? 13 : 16,
+    fontSize: 13,
     fontWeight: '600',
-    letterSpacing: dark ? -0.13 : 0
+    letterSpacing: -0.13
   },
   hint: {
     color: dark ? '#8e8e93' : c.subtext,
-    fontSize: dark ? 11 : 12,
+    fontSize: 11,
     marginTop: 6,
-    lineHeight: dark ? 14 : 18
+    lineHeight: 14
   },
   // 账号卡第一行：左侧"当前账号"小字 + 邮箱大字，右上角档位药丸
   acctTopRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
   acctTopLeft: { flex: 1, paddingRight: 10 },
   acctLabel: { color: dark ? '#8e8e93' : c.subtext, fontSize: 11 },
-  acctEmail: { color: dark ? '#f5f5f7' : c.text, fontSize: dark ? 16 : 15, fontWeight: '600', marginTop: 3 },
+  acctEmail: { color: dark ? '#f5f5f7' : c.text, fontSize: 16, fontWeight: '600', marginTop: 3 },
   // 档位徽章（药丸）：pro+ 金 / pro 蓝 / 免费灰
   planBadge: {
     fontSize: 11,
@@ -596,15 +597,15 @@ const makeStyles = (c: ThemeColors, dark: boolean) =>
   // 内嵌子卡（更深半透底）：会员到期时间 + 圆形玻璃刷新图标按钮
   subCard: {
     marginTop: 12,
-    borderRadius: dark ? 12 : 8,
-    borderWidth: dark ? 0.5 : 0,
-    borderColor: 'rgba(255,255,255,0.08)',
+    borderRadius: 12,
+    borderWidth: 0.5,
+    borderColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
     backgroundColor: dark ? 'rgba(0,0,0,0.28)' : 'rgba(0,0,0,0.04)',
     paddingHorizontal: 12,
     paddingVertical: 10
   },
   subCardRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  subCardTime: { color: dark ? '#f5f5f7' : c.text, fontSize: dark ? 13 : 14, marginTop: 3 },
+  subCardTime: { color: dark ? '#f5f5f7' : c.text, fontSize: 13, marginTop: 3 },
   refreshBtn: {
     width: 30,
     height: 30,
@@ -612,8 +613,8 @@ const makeStyles = (c: ThemeColors, dark: boolean) =>
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-    borderWidth: dark ? 0.5 : 0,
-    borderColor: 'rgba(255,255,255,0.12)'
+    borderWidth: 0.5,
+    borderColor: dark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)'
   },
   // 输入框与蓝色胶囊按钮同一行（输入框 flex:1，按钮在右）
   inlineRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 },
@@ -621,30 +622,30 @@ const makeStyles = (c: ThemeColors, dark: boolean) =>
   btnInline: { marginTop: 0, paddingHorizontal: 18 },
   input: {
     backgroundColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-    borderWidth: dark ? 0.5 : 0,
-    borderColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 0.5,
+    borderColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
     color: dark ? '#f5f5f7' : c.text,
-    borderRadius: dark ? 12 : 8,
+    borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    fontSize: dark ? 13 : 14,
+    fontSize: 13,
     marginTop: 12
   },
   // 次级按钮：夜间玻璃胶囊；主按钮叠 btnPrimary 变 accent 蓝
   btn: {
     backgroundColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
-    borderWidth: dark ? 0.5 : 0,
-    borderColor: 'rgba(255,255,255,0.12)',
-    borderRadius: dark ? 999 : 8,
-    paddingVertical: dark ? 11 : 10,
+    borderWidth: 0.5,
+    borderColor: dark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)',
+    borderRadius: 999,
+    paddingVertical: 11,
     alignItems: 'center',
     marginTop: 12
   },
-  btnPrimary: dark ? { backgroundColor: '#0a84ff', borderWidth: 0 } : {},
-  btnPrimaryText: dark ? { color: '#fff', fontWeight: '600' } : {},
+  btnPrimary: dark ? { backgroundColor: '#0a84ff', borderWidth: 0 } : { borderWidth: 0 },
+  btnPrimaryText: dark ? { color: '#fff', fontWeight: '600' } : { fontWeight: '600' },
   btnDisabled: { opacity: 0.4 },
   inputDisabled: { opacity: 0.5 },
-  btnText: { color: dark ? '#f5f5f7' : c.text, fontSize: dark ? 13 : 15 },
+  btnText: { color: dark ? '#f5f5f7' : c.text, fontSize: 13 },
   msg: { color: dark ? '#30d158' : '#3ecf8e', fontSize: 13, marginTop: 12 },
   msgErr: { color: dark ? '#ff453a' : '#ff6b6b' },
   // 定级卡：左标题+说明，右侧开始测试按钮
@@ -652,28 +653,28 @@ const makeStyles = (c: ThemeColors, dark: boolean) =>
   testRowText: { flex: 1 },
   // 退出当前登录：页级全宽大按钮，红字、透明底 + 玻璃细描边
   logoutBig: {
-    marginTop: dark ? 12 : 8,
-    borderRadius: dark ? 999 : 8,
-    borderWidth: dark ? 0.5 : 1,
+    marginTop: 12,
+    borderRadius: 999,
+    borderWidth: 0.5,
     borderColor: dark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.15)',
     backgroundColor: dark ? 'rgba(255,255,255,0.05)' : 'transparent',
-    paddingVertical: dark ? 12 : 10,
+    paddingVertical: 12,
     alignItems: 'center'
   },
-  logoutBigText: { color: dark ? '#ff453a' : '#ff6b6b', fontSize: dark ? 13 : 15, fontWeight: '600' },
+  logoutBigText: { color: dark ? '#ff453a' : '#ff6b6b', fontSize: 13, fontWeight: '600' },
   announce: {
     marginTop: 12,
     marginBottom: 16,
-    borderRadius: dark ? 16 : 18,
-    borderWidth: dark ? 0.5 : 1,
+    borderRadius: 16,
+    borderWidth: 0.5,
     borderColor: dark ? 'rgba(255,255,255,0.12)' : c.accent,
     backgroundColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,122,255,0.08)',
     paddingHorizontal: 14,
     paddingVertical: 10
   },
-  announceText: { color: dark ? '#e3e2e7' : c.text, fontSize: 13, lineHeight: dark ? 18 : 19 },
+  announceText: { color: dark ? '#e3e2e7' : c.text, fontSize: 13, lineHeight: 18 },
   testWrap: { flex: 1, backgroundColor: dark ? '#0c0d10' : c.bg, padding: 20, paddingTop: 40 },
-  testProgress: { color: dark ? '#8e8e93' : c.subtext, fontSize: dark ? 11 : 13, textAlign: 'center' },
+  testProgress: { color: dark ? '#8e8e93' : c.subtext, fontSize: 11, textAlign: 'center' },
   testCenter: { flex: 1, justifyContent: 'center' },
   testWord: {
     color: dark ? '#f5f5f7' : c.text,
@@ -692,6 +693,6 @@ const makeStyles = (c: ThemeColors, dark: boolean) =>
   testBtnRow: { flexDirection: 'row', gap: 12, marginTop: 32 },
   testBtn: { flex: 1, marginTop: 0 },
   testBtnPrimary: { backgroundColor: c.accent, borderWidth: 0 },
-  testBtnPrimaryText: { color: '#fff', fontSize: dark ? 13 : 15, fontWeight: '600' },
+  testBtnPrimaryText: { color: '#fff', fontSize: 13, fontWeight: '600' },
   testClose: { paddingVertical: 12, alignItems: 'center' }
 })
