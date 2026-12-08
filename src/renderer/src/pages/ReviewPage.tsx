@@ -5,20 +5,7 @@ import { MASTERED_LEVEL, VocabItem } from '../../../shared/types'
 import VolumeIcon from '../components/icons/VolumeIcon'
 import PageShell from '../components/PageShell'
 import type { VocabVisualResult } from '../../../shared/vocab-visual'
-
-/** 到期判断：从未复习（无 due）或到期时间已过 */
-function isDue(v: VocabItem, now: number): boolean {
-  return v.reviewDue === undefined || v.reviewDue <= now
-}
-
-function shuffle<T>(arr: T[]): T[] {
-  const a = [...arr]
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
-    ;[a[i], a[j]] = [a[j], a[i]]
-  }
-  return a
-}
+import { isDue, shuffle } from '../../../shared/review'
 
 function visualSourceLabel(source: VocabVisualResult['source']): string {
   if (source === 'noto') return 'Noto Emoji'

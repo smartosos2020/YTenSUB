@@ -5,19 +5,7 @@ import { MASTERED_LEVEL, storageErrorMessage, VocabItem, vocabReview } from '../
 import { ThemeColors, useTheme } from '../lib/theme'
 import { VolumeIcon } from '../components/icons'
 import { MobileVocabVisual, vocabVisualGet } from '../lib/vocabVisual'
-
-function isDue(v: VocabItem, now: number): boolean {
-  return v.reviewDue === undefined || v.reviewDue <= now
-}
-
-function shuffle<T>(arr: T[]): T[] {
-  const a = [...arr]
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
-    ;[a[i], a[j]] = [a[j], a[i]]
-  }
-  return a
-}
+import { isDue, shuffle } from '../../../src/shared/review'
 
 const GRADE_THRESHOLD = 80
 
