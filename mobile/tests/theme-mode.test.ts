@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { loadStoredMode, parseStoredMode, resolveDark } from '../src/lib/theme-mode'
+import { loadStoredMode, nativeScheme, parseStoredMode, resolveDark } from '../src/lib/theme-mode'
 
 describe('parseStoredMode 读取存储的主题', () => {
   it('空值与未知值回到跟随系统', () => {
@@ -34,5 +34,13 @@ describe('loadStoredMode 启动时读取主题', () => {
   })
   it('读取失败按跟随系统', async () => {
     expect(await loadStoredMode(() => Promise.reject(new Error('io')))).toBe('system')
+  })
+})
+
+describe('nativeScheme 同步给原生外观的值', () => {
+  it('跟随系统为 unspecified，夜间 / 白天原样', () => {
+    expect(nativeScheme('system')).toBe('unspecified')
+    expect(nativeScheme('dark')).toBe('dark')
+    expect(nativeScheme('light')).toBe('light')
   })
 })

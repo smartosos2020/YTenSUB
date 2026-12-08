@@ -20,3 +20,8 @@ export async function loadStoredMode(read: () => Promise<string | null>): Promis
     return 'system'
   }
 }
+
+/** 传给 Appearance.setColorScheme 的值：跟随系统用 'unspecified'（RN 0.86 不接受 null） */
+export function nativeScheme(mode: ThemeMode): 'dark' | 'light' | 'unspecified' {
+  return mode === 'system' ? 'unspecified' : mode
+}

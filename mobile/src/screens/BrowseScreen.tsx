@@ -214,10 +214,11 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
 
   // 实验：播放中保持亮屏（息屏播放的前置验证——先看长播放时音频流是否稳定）
   React.useEffect(() => {
-    if (!paused && videoId) void activateKeepAwakeAsync('player')
-    else void deactivateKeepAwake('player')
+    // 退到后台时 activity 可能已不可用，调用会被拒绝：吞掉，避免未处理的 Promise 报错
+    if (!paused && videoId) activateKeepAwakeAsync('player').catch(() => {})
+    else deactivateKeepAwake('player').catch(() => {})
     return () => {
-      void deactivateKeepAwake('player')
+      deactivateKeepAwake('player').catch(() => {})
     }
   }, [paused, videoId])
 

@@ -1,8 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { useColorScheme } from 'react-native'
+import { Appearance, useColorScheme } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { DEFAULT_ACCENT, palette, type Palette } from '../../../src/shared/design-tokens'
-import { loadStoredMode, parseStoredMode, resolveDark, type ThemeMode } from './theme-mode'
+import { loadStoredMode, nativeScheme, parseStoredMode, resolveDark, type ThemeMode } from './theme-mode'
 
 export { parseStoredMode, resolveDark }
 export type { ThemeMode }
@@ -64,6 +64,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }): Reac
   useEffect(() => {
     void loadStoredMode(() => AsyncStorage.getItem(THEME_KEY)).then(setStored)
   }, [])
+
+  // 让原生视图（如 WebView 的 prefers-color-scheme）跟随所选模式，而不是只跟系统
+  useEffect(() => {
+    if (stored !== null) Appearance.setColorScheme(nativeScheme(stored))
+  }, [stored])
 
   const setMode = useCallback((m: ThemeMode): void => {
     setStored(m)
