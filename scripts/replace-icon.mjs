@@ -6,7 +6,6 @@
 // 用法：node_modules/electron/dist/electron.exe scripts/replace-icon.mjs <source.png>
 import { app, nativeImage } from 'electron'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { deflateSync } from 'node:zlib'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 

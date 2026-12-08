@@ -19,10 +19,23 @@ const SYSTEM_ENV_KEYS = ['PATH', 'Path', 'PATHEXT', 'SystemRoot', 'SYSTEMROOT', 
   'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy']
 const PIPELINE_ENV_KEYS = ['YOUTUBE_API_KEY', 'AUTH_API_URL', 'CONTENT_UPLOAD_TOKEN', 'PIPELINE_TOKEN', 'ADMIN_TOKEN', 'PIPELINE_PROXY']
 
+/**
+ * @param {Record<string, string | undefined>} parentEnv
+ * @param {Record<string, string | undefined>} env
+ * @param {string} jobId
+ * @returns {Record<string, string>}
+ */
 export function childEnv(parentEnv, env, jobId) {
+  /** @type {Record<string, string>} */
   const out = {}
-  for (const key of SYSTEM_ENV_KEYS) if (parentEnv[key] !== undefined) out[key] = parentEnv[key]
-  for (const key of PIPELINE_ENV_KEYS) if (env[key]) out[key] = env[key]
+  for (const key of SYSTEM_ENV_KEYS) {
+    const value = parentEnv[key]
+    if (value !== undefined) out[key] = value
+  }
+  for (const key of PIPELINE_ENV_KEYS) {
+    const value = env[key]
+    if (value) out[key] = value
+  }
   // 有专用令牌时不再下发管理员令牌
   if (out.PIPELINE_TOKEN) delete out.ADMIN_TOKEN
   out.PIPELINE_JOB_ID = jobId
@@ -36,6 +49,10 @@ export function readJobReport(filename, jobId) {
   } catch { return null }
 }
 
+/**
+ * @param {{ env?: Record<string, string | undefined>, fetchFn?: typeof fetch, spawnFn?: typeof spawn,
+ *   lockFn?: typeof acquirePipelineLock, intervalMs?: number, disconnectMs?: number, signal?: AbortSignal }} [options]
+ */
 export async function runPipelineRunner({ env = readContentEnv(), fetchFn = fetch, spawnFn = spawn,
   lockFn = acquirePipelineLock, intervalMs = HEARTBEAT_MS, disconnectMs = DISCONNECT_MS, signal } = {}) {
   if (!env.AUTH_API_URL) throw new Error('执行端需要显式配置 AUTH_API_URL')
@@ -50,7 +67,16 @@ export async function runPipelineRunner({ env = readContentEnv(), fetchFn = fetc
   const contentDir = path.join(env.APPDATA || os.homedir(), 'YTenSUB')
   fs.mkdirSync(contentDir, { recursive: true })
   const statusPath = path.join(contentDir, 'pipeline-status.json')
-  let child, jobId, outcome, closed, resolveClosed
+  /** @type {import('node:child_process').ChildProcess | undefined} */
+  let child
+  /** @type {string | undefined} */
+  let jobId
+  /** @type {{ state: string, message?: string } | undefined} */
+  let outcome
+  /** @type {Promise<void> | undefined} */
+  let closed
+  /** @type {() => void} */
+  let resolveClosed = () => {}
   let lastContact = Date.now(), stopped = false
   const log = message => console.log(`[${new Date().toISOString()}] ${message}`)
   const stop = () => { stopped = true; child?.kill() }
@@ -68,12 +94,13 @@ export async function runPipelineRunner({ env = readContentEnv(), fetchFn = fetc
     closed = new Promise(resolve => { resolveClosed = resolve })
     try {
       output = fs.openSync(path.join(contentDir, 'pipeline.log'), 'a')
-      child = spawnFn(process.execPath, [path.join(root, 'scripts', 'content-pipeline.mjs')], {
+      const proc = spawnFn(process.execPath, [path.join(root, 'scripts', 'content-pipeline.mjs')], {
         cwd: root, windowsHide: true, shell: false, stdio: ['ignore', output, output],
         env: childEnv(process.env, env, id)
       })
-      child.once('error', () => { outcome = { state: 'failed', message: '本机无法启动采集进程' }; child = undefined; resolveClosed() })
-      child.once('exit', code => {
+      child = proc
+      proc.once('error', () => { outcome = { state: 'failed', message: '本机无法启动采集进程' }; child = undefined; resolveClosed() })
+      proc.once('exit', code => {
         const report = readJobReport(statusPath, id)
         outcome = code === 0 && ['success', 'partial'].includes(report?.state) ? report
           : { ...report, state: 'failed', message: code === 0 ? '管线未报告成功，请查看本机日志' : '管线进程退出：' + (report?.message || `退出码 ${code}`) }

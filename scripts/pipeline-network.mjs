@@ -38,7 +38,7 @@ export function createPipelineNetwork(env, { fetchFn = fetch } = {}) {
       } catch (error) {
         const code = error.cause?.code
         const detail = code && /^[A-Z0-9_]{1,64}$/.test(code) ? code : /^HTTP \d+$/.test(error.message) ? error.message : '连接失败或超时'
-        throw new Error(`YouTube 网络预检失败（${detail}）；${proxy ? '请检查采集代理是否可用' : '当前直连不可用，请恢复 YouTube 网络连接或配置 PIPELINE_PROXY'}。未开始采集，也未发布旧内容库。`)
+        throw new Error(`YouTube 网络预检失败（${detail}）；${proxy ? '请检查采集代理是否可用' : '当前直连不可用，请恢复 YouTube 网络连接或配置 PIPELINE_PROXY'}。未开始采集，也未发布旧内容库。`, { cause: error })
       }
     },
     async close() { await dispatcher?.close() }

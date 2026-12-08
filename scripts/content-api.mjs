@@ -9,7 +9,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
  * 刻意剔除 R2_* 发版凭据：采集端是常驻、可被后台远程触发的进程，不应持有能推送安装包的凭据
  * （发版凭据放 .env.release.local，只由 scripts/upload-release.mjs 读取）。
  */
+/** @returns {Record<string, string | undefined>} */
 export function readContentEnv() {
+  /** @type {Record<string, string>} */
   const env = {}
   const envPath = path.join(root, '.env')
   if (fs.existsSync(envPath)) {

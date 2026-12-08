@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -10,7 +10,7 @@ const ID = 'abcdefghijk'
 const video = { videoId: ID, title: 'Example', cues: [{ start: 0, dur: 1, text: 'Hello' }] }
 function fixture(t, db, previous = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ytensub-publish-test-'))
-  t.after(() => {
+  t.onTestFinished(() => {
     assert.equal(path.dirname(dir), os.tmpdir())
     assert.ok(path.basename(dir).startsWith('ytensub-publish-test-'))
     fs.rmSync(dir, { recursive: true })
@@ -31,7 +31,7 @@ test('publishes subtitles before metadata/index and updates baseline only on suc
   assert.equal(calls.at(-1)[0], 'index.json')
   const meta = calls.find(([key]) => key === 'content-db.json')[1]
   assert.equal('cues' in meta[ID], false)
-  assert.deepEqual(JSON.parse(fs.readFileSync(prev)), { [ID]: video })
+  assert.deepEqual(JSON.parse(fs.readFileSync(prev, 'utf8')), { [ID]: video })
 })
 
 test('upload failure leaves index and previous baseline untouched', async t => {
@@ -43,11 +43,12 @@ test('upload failure leaves index and previous baseline untouched', async t => {
   }
   await assert.rejects(uploadSnapshot(file, () => {}, { api }), /upload failed/)
   assert.equal(calls.includes('index.json'), false)
-  assert.deepEqual(JSON.parse(fs.readFileSync(prev)), {})
+  assert.deepEqual(JSON.parse(fs.readFileSync(prev, 'utf8')), {})
 })
 
 test('removed entries reset incremental history so old clients bootstrap', async t => {
   const { file } = fixture(t, {}, { [ID]: video })
+  /** @type {any} */
   let published
   const api = {
     getJson: async () => ({ latest: 1, increments: [{ ts: 1, file: 'increments/inc-1.json', count: 1 }] }),
@@ -86,5 +87,5 @@ test('401 reading the production index aborts instead of treating it as missing'
   await assert.rejects(uploadSnapshot(file, () => {}, { api }), /HTTP 401/)
   assert.equal(requests.length, 1)
   assert.equal(requests[0][1], 'GET')
-  assert.deepEqual(JSON.parse(fs.readFileSync(prev)), {})
+  assert.deepEqual(JSON.parse(fs.readFileSync(prev, 'utf8')), {})
 })

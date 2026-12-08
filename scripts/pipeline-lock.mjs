@@ -12,7 +12,7 @@ export async function acquirePipelineLock(name, namespace = '') {
   const server = createServer(socket => socket.destroy())
   await new Promise((resolve, reject) => {
     server.once('error', error => reject(new Error(name === 'runner' ? '管线执行端已在运行' : '内容管线已在运行，请等待完成', { cause: error })))
-    server.listen(address, resolve)
+    server.listen(address, () => resolve(undefined))
   })
   server.unref()
   return () => new Promise(resolve => server.close(resolve))

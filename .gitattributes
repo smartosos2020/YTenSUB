@@ -1,0 +1,18 @@
+# 仓库内统一 LF；工作区也检出为 LF（与编辑器/工具写出的格式一致，避免 core.autocrlf 的 CRLF 警告和整文件换行差异）
+* text=auto eol=lf
+
+# Windows 原生脚本保留 CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# 二进制
+*.png binary
+*.ico binary
+*.icns binary
+*.jpg binary
+*.mp3 binary
+*.exe binary
+*.dll binary
+*.zip binary
+*.apk binary

@@ -110,6 +110,7 @@ npm run build:dict -- path/to/ecdict.csv
 | --- | --- |
 | `npm run dev` | 启动 Electron 开发版。 |
 | `npm run build` | 构建主进程、预加载脚本与界面。 |
+| `npm run check` | 一次跑完桌面端、server、Android 的 lint、类型检查、测试与生产构建；`npm run release` 前会自动执行。可加 `-- desktop`、`-- server`、`-- mobile` 只跑一组，`-- --no-build` 跳过构建。 |
 | `npm run lint` | 执行代码检查。 |
 | `npx tsc --noEmit` | 执行 TypeScript 类型检查。 |
 | `npm test` | 运行根目录测试。 |
@@ -131,10 +132,10 @@ npm run android
 npm start -- --dev-client
 ```
 
-使用已连接、已授权的真机时，也可执行 `npm run dev:android`，通过项目脚本启动开发客户端。Android 的测试和类型检查在 `mobile/` 目录运行：
+使用已连接、已授权的真机时，也可执行 `npm run dev:android`，通过项目脚本启动开发客户端。Android 的测试和类型检查在 `mobile/` 目录运行（也可在根目录执行 `npm run check -- mobile`）：
 
 ```bash
-npx tsc --noEmit
+npm run typecheck
 npm test
 ```
 
