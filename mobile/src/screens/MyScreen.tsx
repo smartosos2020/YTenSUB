@@ -1,12 +1,15 @@
 import React, { useMemo, useState } from 'react'
 import { Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
 import {
+  applyEntitlement,
   authCache,
   AuthSession,
   CuratedPrefs,
   Entitlement,
   fetchAnnounce,
   fetchEntitlement,
+  getSession,
+  isSessionGeneration,
   loadPrefsCache,
   login,
   Plan,
@@ -15,16 +18,12 @@ import {
   redeemCard,
   requestCode,
   savePrefsCache,
-  saveSession,
+  sessionGeneration,
+  signIn,
+  signOut,
   submitChannel
 } from '../lib/auth'
-import {
-  cacheEntitlement,
-  effectiveCachedPlan,
-  isPaidPlan,
-  loadEntitlementCache,
-  saveEntitlementCache
-} from '../lib/entitlement'
+import { isPaidPlan, loadEntitlementCache, sessionPlan } from '../lib/entitlement'
 import { ThemeColors, useTheme } from '../lib/theme'
 import { estimateLevelFromAnswers, LevelAnswer, LEVEL_TEST_WORDS } from '../lib/level-test'
 import { RefreshIcon } from '../components/icons'
@@ -66,9 +65,20 @@ export default function MyScreen(): React.JSX.Element {
   const [testIdx, setTestIdx] = useState(0)
   const [answers, setAnswers] = useState<LevelAnswer[]>([])
 
-  // 挂载时按本地缓存+宽限期定档位
+  // 挂载时按本地缓存+宽限期定档位（付费档必须有登录会话）；顺带补齐启动预热尚未完成时的会话
   React.useEffect(() => {
-    void loadEntitlementCache().then((c) => setPlan(effectiveCachedPlan(c, Date.now())))
+    let alive = true
+    void (async () => {
+      const s = await getSession()
+      const c = await loadEntitlementCache()
+      if (!alive) return
+      setSession(s)
+      if (s && authCache.entitlement) setEntitlement(authCache.entitlement)
+      setPlan(sessionPlan(s !== null, c, Date.now()))
+    })()
+    return () => {
+      alive = false
+    }
   }, [])
 
   // 挂载时拉服务端公告；失败静默（当作没有公告）
@@ -99,12 +109,14 @@ export default function MyScreen(): React.JSX.Element {
 
   /** 统一包一层异步执行：busy 开关 + 错误直接展示 Error.message */
   const run = async (fn: () => Promise<void>): Promise<void> => {
+    const gen = sessionGeneration()
     setBusy(true)
     setMsg(null)
     try {
       await fn()
     } catch (e) {
-      setMsg({ text: e instanceof Error ? e.message : String(e), ok: false })
+      // 期间已登出：迟到的错误不再显示
+      if (isSessionGeneration(gen)) setMsg({ text: e instanceof Error ? e.message : String(e), ok: false })
     } finally {
       setBusy(false)
     }
@@ -133,25 +145,24 @@ export default function MyScreen(): React.JSX.Element {
     void run(async () => {
       const r = await login(addr, code.trim())
       const s = { email: addr, token: r.token }
-      authCache.session = s
-      authCache.entitlement = r.entitlement
-      await saveSession(s)
-      await saveEntitlementCache(cacheEntitlement(r.entitlement, Date.now()))
+      const gen = await signIn(s, r.entitlement)
+      if (!isSessionGeneration(gen)) return
       setSession(s)
       setEntitlement(r.entitlement)
       setPlan(r.entitlement.plan)
       setCode('')
       // 登录成功后拉服务器偏好覆盖本地（服务器为准，MVP 简化策略）
-      void pullPrefs(s.token)
+      void pullPrefs(s.token, gen)
     })
   }
 
   const onRefresh = (): void => {
     if (!session) return
+    const gen = sessionGeneration()
     void run(async () => {
       const r = await fetchEntitlement(session.token)
-      authCache.entitlement = r.entitlement
-      await saveEntitlementCache(cacheEntitlement(r.entitlement, Date.now()))
+      // 请求期间已登出/换号：丢弃迟到的响应
+      if (!(await applyEntitlement(gen, r.entitlement))) return
       setEntitlement(r.entitlement)
       setPlan(r.entitlement.plan)
       setMsg({ text: '权益已刷新', ok: true })
@@ -164,10 +175,10 @@ export default function MyScreen(): React.JSX.Element {
       setMsg({ text: '请输入卡密', ok: false })
       return
     }
+    const gen = sessionGeneration()
     void run(async () => {
       const r = await redeemCard(session.token, cardCode.trim())
-      authCache.entitlement = r.entitlement
-      await saveEntitlementCache(cacheEntitlement(r.entitlement, Date.now()))
+      if (!(await applyEntitlement(gen, r.entitlement))) return
       setEntitlement(r.entitlement)
       setPlan(r.entitlement.plan)
       setCardCode('')
@@ -225,11 +236,12 @@ export default function MyScreen(): React.JSX.Element {
   const onApplyLevel = (): void => {
     if (!testResult) return
     const r = testResult
+    const gen = sessionGeneration()
     void (async () => {
       const prev = await loadPrefsCache()
       const prefs: CuratedPrefs = { curatedLevel: r, curatedTags: prev?.curatedTags ?? [], updatedAt: Date.now() }
       await savePrefsCache(prefs)
-      if (session && isPaidPlan(plan)) {
+      if (session && isPaidPlan(plan) && isSessionGeneration(gen)) {
         try {
           await putPrefs(session.token, prefs)
         } catch {
@@ -242,12 +254,9 @@ export default function MyScreen(): React.JSX.Element {
   }
 
   const onLogout = (): void => {
-    authCache.session = null
-    authCache.entitlement = null
-    void saveSession(null)
-    // 登出同时清权益/偏好本地缓存，避免下个账号看到旧数据
-    void saveEntitlementCache(null)
-    void savePrefsCache(null)
+    // 切会话代号（进行中的刷新/兑换响应作废）→ 尽力吊销服务端会话（不阻塞）→ 清本地会话/权益/偏好缓存
+    void signOut()
+    setBusy(false)
     setSession(null)
     setEntitlement(null)
     setPlan('free')

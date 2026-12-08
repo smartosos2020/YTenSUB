@@ -27,6 +27,12 @@ const CACHE_LIMIT = 10 * 1024 * 1024
 const CACHE_ENTRY_LIMIT = 5000
 const CACHE_KEY_VERSION = 2
 const NEGATIVE_CACHE_MS = 7 * 86_400_000
+/** 图片上限：Content-Length 超过即放弃（下载中途超过也立即取消） */
+const MAX_IMAGE_BYTES = 1024 * 1024
+const SEARCH_TIMEOUT_MS = 10_000
+const DOWNLOAD_TIMEOUT_MS = 15_000
+/** 命中缓存只刷新 touchedAt：合并成一次延迟写，避免每次命中都重写最多 5000 条的清单 */
+const TOUCH_SAVE_DELAY_MS = 5_000
 
 /** 移动端只内置含义较稳定、命中率高的常见概念；其余走开放图片搜索。 */
 const EMOJI: Record<string, string> = {
@@ -69,19 +75,70 @@ function notoId(emoji: string): string {
 
 async function loadManifest(): Promise<Record<string, CacheEntry>> {
   if (!manifestPromise) {
-    manifestPromise = AsyncStorage.getItem(MANIFEST_KEY).then((raw) => {
+    const pending = AsyncStorage.getItem(MANIFEST_KEY).then((raw) => {
       try {
-        return raw ? JSON.parse(raw) : {}
+        const parsed: unknown = raw ? JSON.parse(raw) : {}
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+          ? (parsed as Record<string, CacheEntry>)
+          : {}
       } catch {
         return {}
       }
+    })
+    manifestPromise = pending
+    // 读取失败不能把失败的 Promise 缓存一整个会话：清掉，下次调用重试
+    pending.catch(() => {
+      if (manifestPromise === pending) manifestPromise = null
     })
   }
   return manifestPromise
 }
 
-async function saveManifest(manifest: Record<string, CacheEntry>): Promise<void> {
-  await AsyncStorage.setItem(MANIFEST_KEY, JSON.stringify(manifest))
+let saveChain: Promise<void> = Promise.resolve()
+let touchTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 立即保存（内容有变化时）；串行执行，取消尚未执行的延迟保存 */
+function saveManifest(manifest: Record<string, CacheEntry>): Promise<void> {
+  if (touchTimer) {
+    clearTimeout(touchTimer)
+    touchTimer = null
+  }
+  const run = saveChain.then(() => AsyncStorage.setItem(MANIFEST_KEY, JSON.stringify(manifest)))
+  saveChain = run.catch(() => {})
+  return run
+}
+
+/** 只是刷新 touchedAt：延迟合并保存（丢了也只影响 LRU 顺序） */
+function scheduleTouchSave(manifest: Record<string, CacheEntry>): void {
+  if (touchTimer) return
+  touchTimer = setTimeout(() => {
+    touchTimer = null
+    void saveManifest(manifest).catch(() => {})
+  }, TOUCH_SAVE_DELAY_MS)
+}
+
+/** 带超时的 JSON 请求（超时覆盖发起请求与读取正文；OkHttp 默认无读超时） */
+async function fetchJson<T>(url: string, init: RequestInit = {}, timeoutMs = SEARCH_TIMEOUT_MS): Promise<{ ok: boolean; body: T | null }> {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort()
+      reject(new Error('timeout'))
+    }, timeoutMs)
+  })
+  try {
+    return await Promise.race([
+      (async () => {
+        const response = await fetch(url, { ...init, signal: controller.signal })
+        if (!response.ok) return { ok: false, body: null }
+        return { ok: true, body: (await response.json()) as T }
+      })(),
+      deadline
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
 }
 
 async function removeFile(entry: CacheEntry): Promise<void> {
@@ -109,8 +166,27 @@ async function download(url: string, key: string): Promise<{ uri: string; fileNa
     const fileName = `${key}-${hash(url)}.img`
     const uri = `${CACHE_DIR}${fileName}`
     await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {})
-    const result = await FileSystem.downloadAsync(url, uri)
-    if (result.status < 200 || result.status >= 300) {
+    // 可取消的下载：响应头里的 Content-Length（首个进度回调即带上）超过 1MB 立即取消；
+    // 没有 Content-Length 时按已写入字节数兜底；整体 15s 超时
+    let tooLarge = false
+    const task = FileSystem.createDownloadResumable(url, uri, {}, (progress) => {
+      if (tooLarge) return
+      if (progress.totalBytesExpectedToWrite > MAX_IMAGE_BYTES || progress.totalBytesWritten > MAX_IMAGE_BYTES) {
+        tooLarge = true
+        void task.cancelAsync().catch(() => {})
+      }
+    })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => {
+        void task.cancelAsync().catch(() => {})
+        resolve(undefined)
+      }, DOWNLOAD_TIMEOUT_MS)
+    })
+    const result = await Promise.race([task.downloadAsync().catch(() => undefined), timeout]).finally(() => {
+      if (timer !== undefined) clearTimeout(timer)
+    })
+    if (!result || tooLarge || result.status < 200 || result.status >= 300) {
       await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {})
       return null
     }
@@ -124,7 +200,7 @@ async function download(url: string, key: string): Promise<{ uri: string; fileNa
     }
     const info = await FileSystem.getInfoAsync(uri)
     const bytes = info.exists && typeof info.size === 'number' ? info.size : 0
-    if (bytes <= 0 || bytes > 1024 * 1024) {
+    if (bytes <= 0 || bytes > MAX_IMAGE_BYTES) {
       await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {})
       return null
     }
@@ -143,15 +219,14 @@ async function searchOpenverse(query: string): Promise<Array<MobileVocabVisual &
       license_type: 'commercial',
       mature: 'false'
     })
-    const response = await fetch(`https://api.openverse.org/v1/images/?${params}`)
-    if (!response.ok) return []
-    const body = await response.json() as {
+    const { ok, body } = await fetchJson<{
       results?: Array<{
         id?: string; title?: string; thumbnail?: string; url?: string; creator?: string
         license?: string; license_version?: string; foreign_landing_url?: string; mature?: boolean
         tags?: Array<{ name?: string }>
       }>
-    }
+    }>(`https://api.openverse.org/v1/images/?${params}`)
+    if (!ok || !body) return []
     return (body.results ?? []).flatMap((image) => {
       const title = String(image.title ?? '').trim()
       const tags = (image.tags ?? []).map((tag) => tag.name ?? '').join(' ')
@@ -178,18 +253,17 @@ async function searchCommons(query: string): Promise<Array<MobileVocabVisual & {
       action: 'query', generator: 'search', gsrsearch: query, gsrnamespace: '6', gsrlimit: '10',
       prop: 'imageinfo', iiprop: 'url|extmetadata', iiurlwidth: '512', format: 'json', origin: '*'
     })
-    const response = await fetch(`https://commons.wikimedia.org/w/api.php?${params}`, {
-      headers: { 'Api-User-Agent': 'YTenSUB/0.1 (vocabulary visual aid)' }
-    })
-    if (!response.ok) return []
-    const body = await response.json() as {
+    const { ok, body } = await fetchJson<{
       query?: { pages?: Record<string, {
         pageid?: number; title?: string; imageinfo?: Array<{
           thumburl?: string; url?: string; descriptionurl?: string
           extmetadata?: Record<string, { value?: string }>
         }>
       }> }
-    }
+    }>(`https://commons.wikimedia.org/w/api.php?${params}`, {
+      headers: { 'Api-User-Agent': 'YTenSUB/0.1 (vocabulary visual aid)' }
+    })
+    if (!ok || !body) return []
     return Object.values(body.query?.pages ?? {}).flatMap((page) => {
       const info = page.imageinfo?.[0]
       const meta = info?.extmetadata ?? {}
@@ -239,13 +313,14 @@ export async function vocabVisualGet(
       if (info?.exists) {
         current.touchedAt = Date.now()
         current.uri = `${CACHE_DIR}${current.fileName}`
-        void saveManifest(manifest)
+        scheduleTouchSave(manifest)
         return publicResult(current)
       }
       delete manifest[key]
       current = undefined
     } else if (current.emoji) {
       current.touchedAt = Date.now()
+      scheduleTouchSave(manifest)
       return publicResult(current)
     } else if (current.failedUntil && current.failedUntil > Date.now()) {
       return null

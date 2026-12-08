@@ -11,6 +11,7 @@
     },
     "android": {
       "package": "com.ytensub.mobile",
+      "allowBackup": false,
       "usesCleartextTraffic": true,
       "permissions": [
         "WAKE_LOCK",
@@ -49,7 +50,8 @@
             "usesCleartextTraffic": true
           }
         }
-      ]
+      ],
+      "expo-secure-store"
     ]
   }
 }

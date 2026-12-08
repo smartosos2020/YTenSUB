@@ -5,25 +5,20 @@ import { capcachePut } from '../lib/capcache'
 import { favList } from '../lib/storage'
 import { ThemeColors, useTheme } from '../lib/theme'
 import {
-  authCache,
-  CuratedPrefs,
+  applyEntitlement,
   fetchEntitlement,
   fetchFilterSensitive,
   fetchProCues,
+  getSession,
+  isSessionGeneration,
   loadPrefsCache,
-  loadSession,
   Plan,
   putPrefs,
-  savePrefsCache
+  savePrefsCache,
+  sessionGeneration
 } from '../lib/auth'
-import {
-  cacheEntitlement,
-  effectiveCachedPlan,
-  FREE_DAILY_QUOTA,
-  isPaidPlan,
-  loadEntitlementCache,
-  saveEntitlementCache
-} from '../lib/entitlement'
+import { FREE_DAILY_QUOTA, isPaidPlan, loadEntitlementCache, sessionPlan } from '../lib/entitlement'
+import { createPrefsUploader, PrefsUploader } from '../lib/prefs-sync'
 import { LockIcon, RefreshIcon } from '../components/icons'
 import PaywallSheet from '../components/PaywallSheet'
 import { filterSensitiveVideos } from '../lib/sensitive'
@@ -74,8 +69,21 @@ export default function CuratedScreen({ isActive, onOpenVideo, onGoMy }: Props):
   const [filterOn, setFilterOn] = useState(true)
   // 推荐反馈（⑨）：不感兴趣隐藏/频道沉底/已看完沉底；挂载时读本地，操作即写
   const [feedback, setFeedback] = useState<CuratedFeedback>(emptyFeedback())
-  // 偏好缓存加载完成后才允许变更防抖上传（避免把初始空值传上去）
-  const prefsReady = useRef(false)
+  // 偏好上传：只在用户真实修改筛选时触发（载入缓存不上传，保留缓存里的 updatedAt）
+  const uploaderRef = useRef<PrefsUploader | null>(null)
+  if (!uploaderRef.current) {
+    uploaderRef.current = createPrefsUploader({
+      saveLocal: savePrefsCache,
+      upload: async (prefs) => {
+        const gen = sessionGeneration()
+        const s = await getSession()
+        if (!s || !isSessionGeneration(gen)) return
+        if (!isPaidPlan(sessionPlan(true, await loadEntitlementCache(), Date.now()))) return
+        await putPrefs(s.token, prefs)
+      }
+    })
+  }
+  useEffect(() => () => uploaderRef.current?.dispose(), [])
   const paid = isPaidPlan(plan)
 
   useEffect(() => {
@@ -92,9 +100,13 @@ export default function CuratedScreen({ isActive, onOpenVideo, onGoMy }: Props):
   useEffect(() => {
     if (!isActive) return
     let active = true
-    void favList().then((list) => {
-      if (active) setSeenIds(new Set(list.map((f) => f.videoId)))
-    })
+    void favList()
+      .then((list) => {
+        if (active) setSeenIds(new Set(list.map((f) => f.videoId)))
+      })
+      .catch(() => {
+        /* 收藏读取失败只影响排序沉底，不打断精选页 */
+      })
     return () => {
       active = false
     }
@@ -126,8 +138,10 @@ export default function CuratedScreen({ isActive, onOpenVideo, onGoMy }: Props):
   // 本地权益缓存的用户级字段（离线宽限期内直接用）→ 在线求证覆盖 → 未登录/失败回退全局公共开关 → 都失败按开
   useEffect(() => {
     if (!isActive) return
+    let alive = true
     void (async () => {
-      const s = authCache.session ?? (await loadSession())
+      const gen = sessionGeneration()
+      const s = await getSession()
       const cached = await loadEntitlementCache()
       /** 回退全局公共开关；再失败按开（fail closed，合规优先） */
       const fallbackGlobal = async (): Promise<void> => {
@@ -143,10 +157,11 @@ export default function CuratedScreen({ isActive, onOpenVideo, onGoMy }: Props):
         if (cached?.filterSensitive !== undefined) setFilterOn(cached.filterSensitive)
         try {
           const r = await fetchEntitlement(s.token)
-          authCache.entitlement = r.entitlement
-          await saveEntitlementCache(cacheEntitlement(r.entitlement, Date.now()))
-          // 服务端已解析（用户级覆盖 > 全局开关）；字段缺省按 true
-          setFilterOn(r.entitlement.filterSensitive ?? true)
+          // 期间登出/换号：丢弃迟到的响应，不写回权益缓存
+          if (await applyEntitlement(gen, r.entitlement)) {
+            // 服务端已解析（用户级覆盖 > 全局开关）；字段缺省按 true
+            setFilterOn(r.entitlement.filterSensitive ?? true)
+          }
         } catch {
           // 在线求证失败且缓存无用户级字段：回退全局公共开关
           if (cached?.filterSensitive === undefined) await fallbackGlobal()
@@ -155,43 +170,42 @@ export default function CuratedScreen({ isActive, onOpenVideo, onGoMy }: Props):
         // 未登录：直接走全局公共开关
         await fallbackGlobal()
       }
-      setPlan(effectiveCachedPlan(await loadEntitlementCache(), Date.now()))
+      // 付费档必须有当前会话（登出后宽限期内的旧缓存不再生效）
+      const current = await getSession()
+      const next = sessionPlan(current !== null, await loadEntitlementCache(), Date.now())
+      if (alive) setPlan(next)
     })()
+    return () => {
+      alive = false
+    }
   }, [isActive])
 
-  // 进入精选页时读本地偏好缓存应用到筛选（服务器偏好已在登录/启动预热时写入本地，服务器为准）
+  // 进入精选页时读本地偏好缓存应用到筛选（服务器偏好已在登录/启动预热时写入本地，服务器为准）。
+  // 只改界面状态，不触发上传。
   useEffect(() => {
     if (!isActive) return
-    prefsReady.current = false
+    let alive = true
     void loadPrefsCache().then((p) => {
-      if (p) {
+      if (alive && p) {
         setLevel(p.curatedLevel)
         setTags(p.curatedTags)
       }
-      prefsReady.current = true
     })
+    return () => {
+      alive = false
+    }
   }, [isActive])
 
-  // 偏好随账号同步（付费档）：本地变更防抖 1s 上传（先落本地缓存），失败静默
-  useEffect(() => {
-    if (!prefsReady.current) return
-    const t = setTimeout(() => {
-      void (async () => {
-        const s = authCache.session ?? (await loadSession())
-        if (!s) return
-        const ent = await loadEntitlementCache()
-        if (!isPaidPlan(effectiveCachedPlan(ent, Date.now()))) return
-        const prefs: CuratedPrefs = { curatedLevel: level, curatedTags: tags, updatedAt: Date.now() }
-        await savePrefsCache(prefs)
-        try {
-          await putPrefs(s.token, prefs)
-        } catch {
-          /* 上传失败静默，本地已存 */
-        }
-      })()
-    }, 1000)
-    return () => clearTimeout(t)
-  }, [level, tags])
+  /** 用户修改筛选：立即写本地缓存，付费档防抖 1s 上传（失败静默） */
+  const changeLevel = (next: string | null): void => {
+    setLevel(next)
+    uploaderRef.current?.userChanged(next, tags)
+  }
+  const toggleTag = (t: string): void => {
+    const next = tags.includes(t) ? tags.filter((x) => x !== t) : [...tags, t]
+    setTags(next)
+    uploaderRef.current?.userChanged(level, next)
+  }
 
   const filtered = useMemo(
     () =>
@@ -219,9 +233,10 @@ export default function CuratedScreen({ isActive, onOpenVideo, onGoMy }: Props):
   /** 优先使用本地字幕；pro+ 从 Worker 鉴权下载，其余情况走 YouTube 抓取。 */
   const openVideo = async (v: CuratedVideo): Promise<void> => {
     let cues = v.cues
-    if ((!cues || cues.length === 0) && authCache.session && plan === 'pro_plus') {
+    const session = await getSession()
+    if ((!cues || cues.length === 0) && session && plan === 'pro_plus') {
       try {
-        const proCues = await fetchProCues(authCache.session.token, v.videoId)
+        const proCues = await fetchProCues(session.token, v.videoId)
         if (proCues.length > 0) cues = proCues
       } catch {
         /* 在线字幕抓取由播放器继续处理。 */
@@ -257,11 +272,11 @@ export default function CuratedScreen({ isActive, onOpenVideo, onGoMy }: Props):
       <Text style={styles.header}>精选</Text>
       {/* 水平筛选 */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.segRow}>
-        <TouchableOpacity style={level === null ? styles.segOn : styles.seg} onPress={() => setLevel(null)}>
+        <TouchableOpacity style={level === null ? styles.segOn : styles.seg} onPress={() => changeLevel(null)}>
           <Text style={styles.segText}>不限</Text>
         </TouchableOpacity>
         {LEVELS.map((l) => (
-          <TouchableOpacity key={l} style={level === l ? styles.segOn : styles.seg} onPress={() => setLevel(l)}>
+          <TouchableOpacity key={l} style={level === l ? styles.segOn : styles.seg} onPress={() => changeLevel(l)}>
             <Text style={styles.segText}>{l}</Text>
           </TouchableOpacity>
         ))}
@@ -272,7 +287,7 @@ export default function CuratedScreen({ isActive, onOpenVideo, onGoMy }: Props):
           <TouchableOpacity
             key={t}
             style={tags.includes(t) ? styles.segOn : styles.seg}
-            onPress={() => setTags((cur2) => (cur2.includes(t) ? cur2.filter((x) => x !== t) : [...cur2, t]))}
+            onPress={() => toggleTag(t)}
           >
             <Text style={styles.segText}>{t}</Text>
           </TouchableOpacity>

@@ -30,6 +30,11 @@ export function isPaidPlan(plan: Plan): boolean {
   return plan !== 'free'
 }
 
+/** 付费档必须有登录会话：登出后宽限期内的旧缓存也一律按 free */
+export function sessionPlan(hasSession: boolean, cache: CachedEntitlement | null, now: number): Plan {
+  return hasSession ? effectiveCachedPlan(cache, now) : 'free'
+}
+
 /* ---------- 以下为手机端新增 ---------- */
 
 const ENTITLEMENT_KEY = 'ytensub:entitlement-v1'

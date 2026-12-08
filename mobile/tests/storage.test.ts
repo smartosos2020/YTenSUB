@@ -12,6 +12,8 @@ import {
 } from '../src/lib/storage'
 import { pullFromDesktop } from '../src/lib/sync'
 import { __resetAsyncStorage } from './mocks/async-storage'
+import { __fs } from './mocks/file-system'
+import { __resetDocstoreForTests } from '../src/lib/docstore'
 
 // mergeVocab 是纯函数，规则与桌面端 src/main/sync.ts 的同名函数一致
 //（逐行比对相同：按词去重，掌握等级取高，其余字段取 addedAt 较新者，
@@ -77,6 +79,9 @@ describe('storage 异步并发写串行化', () => {
 
   beforeEach(() => {
     __resetAsyncStorage()
+    // 生词/收藏现在存文件（内存 mock），每个用例也要清空
+    __fs.reset()
+    __resetDocstoreForTests()
     vi.restoreAllMocks()
   })
 

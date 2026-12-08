@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Animated, FlatList, ListRenderItemInfo, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import * as Speech from 'expo-speech'
-import { MASTERED_LEVEL, ShadowingScript, shadowingList, VocabItem } from '../lib/storage'
+import { MASTERED_LEVEL, ShadowingItem, ShadowingScript, shadowingList, storageErrorMessage, VocabItem } from '../lib/storage'
 import { lemmatize } from '../lib/lemma'
 import { ThemeColors, useTheme } from '../lib/theme'
 
@@ -10,6 +10,63 @@ function estDuration(text: string): number {
   const words = text.trim().split(/\s+/).length
   return Math.max(2.5, words / 2.4)
 }
+
+/** 预切词：每句只词元化一次（原先每 100ms 全列表重渲染时都要重算） */
+interface ShadowToken {
+  part: string
+  lemma?: string
+}
+
+function tokenize(text: string): ShadowToken[] {
+  return text.split(/(\s+)/).map((part) => {
+    if (/^\s*$/.test(part)) return { part }
+    const w = part.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, '')
+    return w ? { part, lemma: lemmatize(w) } : { part }
+  })
+}
+
+type Styles = ReturnType<typeof makeStyles>
+
+interface RowProps {
+  item: ShadowingItem
+  index: number
+  showScene: boolean
+  active: boolean
+  showZh: boolean
+  tokens: ShadowToken[]
+  knownLemmas: Set<string>
+  styles: Styles
+  onPressLine: (index: number) => void
+}
+
+/** 单句：memo 化，播放推进时只有新旧当前句两行重绘 */
+const ShadowRow = React.memo(function ShadowRow({
+  item,
+  index,
+  showScene,
+  active,
+  showZh,
+  tokens,
+  knownLemmas,
+  styles,
+  onPressLine
+}: RowProps): React.JSX.Element {
+  return (
+    <View>
+      {showScene && <Text style={styles.scene}>场景 {item.scene}</Text>}
+      <TouchableOpacity onPress={() => onPressLine(index)} style={[styles.line, active && styles.lineActive]}>
+        <Text style={styles.en}>
+          {tokens.map((t, i) => (
+            <Text key={i} style={t.lemma && knownLemmas.has(t.lemma) ? styles.wordKnown : undefined}>
+              {t.part}
+            </Text>
+          ))}
+        </Text>
+        {showZh && item.zh ? <Text style={styles.zh}>{item.zh}</Text> : null}
+      </TouchableOpacity>
+    </View>
+  )
+})
 
 interface Props {
   vocab: VocabItem[]
@@ -20,18 +77,25 @@ export default function ShadowingScreen({ vocab }: Props): React.JSX.Element {
   const { dark, colors } = useTheme()
   const styles = useMemo(() => makeStyles(colors, dark), [colors, dark])
   const [scripts, setScripts] = useState<ShadowingScript[]>([])
+  const [loadError, setLoadError] = useState('')
   const [script, setScript] = useState<ShadowingScript | null>(null)
-  const [position, setPosition] = useState(0)
+  // 播放进度只进 ref + Animated（100ms 步进不触发 React 渲染）；界面状态只有当前句与是否播完
+  const positionRef = useRef(0)
+  const progressAnim = useRef(new Animated.Value(0)).current
+  const [currentIdx, setCurrentIdx] = useState(0)
+  const [atEnd, setAtEnd] = useState(false)
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState(1)
   const [voiceOn, setVoiceOn] = useState(true)
   const [showZh, setShowZh] = useState(true)
-  const listRef = useRef<FlatList>(null)
+  const listRef = useRef<FlatList<ShadowingItem>>(null)
   const speedRef = useRef(speed)
   speedRef.current = speed
 
   useEffect(() => {
-    void shadowingList().then(setScripts)
+    shadowingList()
+      .then(setScripts)
+      .catch((e) => setLoadError(storageErrorMessage(e, '读取跟读脚本')))
   }, [])
 
   // 组件卸载时停掉示范音，避免切页后 TTS 还在念
@@ -51,7 +115,7 @@ export default function ShadowingScreen({ vocab }: Props): React.JSX.Element {
     [vocab]
   )
 
-  const { starts, total } = useMemo(() => {
+  const { starts, total, tokens } = useMemo(() => {
     const items = script?.items ?? []
     const starts: number[] = []
     let acc = 0
@@ -59,32 +123,53 @@ export default function ShadowingScreen({ vocab }: Props): React.JSX.Element {
       starts.push(acc)
       acc += estDuration(it.text)
     }
-    return { starts, total: acc }
+    return { starts, total: acc, tokens: items.map((it) => tokenize(it.text)) }
   }, [script])
 
-  const currentIdx = useMemo(() => {
-    const items = script?.items ?? []
-    for (let i = 0; i < items.length; i++) {
-      if (position < starts[i] + estDuration(items[i].text)) return i
-    }
-    return items.length - 1
-  }, [position, starts, script])
+  /** 进度 → 当前句下标（与旧实现同规则：落在哪句的预估时长内；超出取最后一句） */
+  const idxAt = useCallback(
+    (position: number): number => {
+      const items = script?.items ?? []
+      for (let i = 0; i < items.length; i++) {
+        if (position < starts[i] + estDuration(items[i].text)) return i
+      }
+      return items.length - 1
+    },
+    [script, starts]
+  )
+
+  /** 跳到某个进度：更新 ref / 进度条，当前句变化时才触发渲染 */
+  const seek = useCallback(
+    (position: number): void => {
+      positionRef.current = position
+      progressAnim.setValue(total > 0 ? Math.min(1, position / total) : 0)
+      const idx = idxAt(position)
+      setCurrentIdx((prev) => (prev === idx ? prev : idx))
+      const end = position >= total
+      setAtEnd((prev) => (prev === end ? prev : end))
+    },
+    [idxAt, progressAnim, total]
+  )
+
+  // 换脚本：进度归零
+  useEffect(() => {
+    seek(0)
+  }, [script, seek])
 
   // 播放推进：100ms 步进，播完自动停
   useEffect(() => {
     if (!playing) return
     const timer = setInterval(() => {
-      setPosition((p) => {
-        const next = p + 0.1 * speedRef.current
-        if (next >= total) {
-          setPlaying(false)
-          return total
-        }
-        return next
-      })
+      const next = positionRef.current + 0.1 * speedRef.current
+      if (next >= total) {
+        seek(total)
+        setPlaying(false)
+      } else {
+        seek(next)
+      }
     }, 100)
     return () => clearInterval(timer)
-  }, [playing, total])
+  }, [playing, total, seek])
 
   // 当前句滚动到可见区
   useEffect(() => {
@@ -106,9 +191,42 @@ export default function ShadowingScreen({ vocab }: Props): React.JSX.Element {
 
   const stop = (): void => {
     setPlaying(false)
-    setPosition(0)
+    seek(0)
     Speech.stop()
   }
+
+  const startsRef = useRef(starts)
+  startsRef.current = starts
+  const onPressLine = useCallback((index: number): void => seek(startsRef.current[index] ?? 0), [seek])
+
+  /** 远处的行还没渲染：先按平均行高跳过去，下一帧再精确滚动 */
+  const onScrollToIndexFailed = useCallback((info: { index: number; averageItemLength: number }): void => {
+    listRef.current?.scrollToOffset({ offset: Math.max(0, info.averageItemLength * info.index), animated: false })
+    requestAnimationFrame(() => {
+      try {
+        listRef.current?.scrollToIndex({ index: info.index, viewPosition: 0.35, animated: true })
+      } catch {
+        /* 仍未就绪：等下一句 */
+      }
+    })
+  }, [])
+
+  const renderItem = useCallback(
+    ({ item, index }: ListRenderItemInfo<ShadowingItem>): React.JSX.Element => (
+      <ShadowRow
+        item={item}
+        index={index}
+        showScene={item.scene !== undefined && (index === 0 || item.scene !== script?.items[index - 1]?.scene)}
+        active={index === currentIdx}
+        showZh={showZh}
+        tokens={tokens[index] ?? []}
+        knownLemmas={knownLemmas}
+        styles={styles}
+        onPressLine={onPressLine}
+      />
+    ),
+    [script, currentIdx, showZh, tokens, knownLemmas, styles, onPressLine]
+  )
 
   if (!script) {
     return (
@@ -131,7 +249,7 @@ export default function ShadowingScreen({ vocab }: Props): React.JSX.Element {
           ListEmptyComponent={
             <View style={styles.empty}>
               <Text style={styles.emptyText}>
-                还没有跟读脚本{'\n'}在电脑端收藏页生成后，到生词本页点"同步 → 从电脑拉取"
+                {loadError || `还没有跟读脚本\n在电脑端收藏页生成后，到生词本页点"同步 → 从电脑拉取"`}
               </Text>
             </View>
           }
@@ -140,20 +258,7 @@ export default function ShadowingScreen({ vocab }: Props): React.JSX.Element {
     )
   }
 
-  const atEnd = position >= total
-  const progressPct = total > 0 ? Math.min(100, (position / total) * 100) : 0
-
-  const renderWords = (text: string): React.ReactNode =>
-    text.split(/(\s+)/).map((part, i) => {
-      if (/^\s*$/.test(part)) return <Text key={i}>{part}</Text>
-      const w = part.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, '')
-      const known = w && knownLemmas.has(lemmatize(w))
-      return (
-        <Text key={i} style={known ? styles.wordKnown : undefined}>
-          {part}
-        </Text>
-      )
-    })
+  const progressWidth = progressAnim.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] })
 
   return (
     <View style={styles.container}>
@@ -170,29 +275,22 @@ export default function ShadowingScreen({ vocab }: Props): React.JSX.Element {
         style={styles.script}
         data={script.items}
         keyExtractor={(_, i) => String(i)}
-        onScrollToIndexFailed={() => {}}
-        renderItem={({ item, index }) => (
-          <View>
-            {item.scene !== undefined &&
-              (index === 0 || item.scene !== script.items[index - 1].scene) && (
-                <Text style={styles.scene}>场景 {item.scene}</Text>
-              )}
-            <TouchableOpacity
-              onPress={() => setPosition(starts[index])}
-              style={[styles.line, index === currentIdx && styles.lineActive]}
-            >
-              <Text style={styles.en}>{renderWords(item.text)}</Text>
-              {showZh && item.zh ? <Text style={styles.zh}>{item.zh}</Text> : null}
-            </TouchableOpacity>
-          </View>
-        )}
+        onScrollToIndexFailed={onScrollToIndexFailed}
+        renderItem={renderItem}
+        windowSize={7}
       />
       <View style={styles.playerBar}>
         <View style={styles.progressTrack}>
-          <View style={[styles.progressFill, { width: `${progressPct}%` }]} />
+          <Animated.View style={[styles.progressFill, { width: progressWidth }]} />
         </View>
         <View style={styles.controls}>
-          <TouchableOpacity style={styles.ctrlBtn} onPress={() => (atEnd ? setPosition(0) : null, setPlaying(!playing))}>
+          <TouchableOpacity
+            style={styles.ctrlBtn}
+            onPress={() => {
+              if (atEnd) seek(0)
+              setPlaying(!playing)
+            }}
+          >
             <Text style={styles.ctrlText}>{playing ? '暂停' : atEnd ? '重播' : '播放'}</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.ctrlBtn} onPress={stop}>
@@ -221,7 +319,6 @@ export default function ShadowingScreen({ vocab }: Props): React.JSX.Element {
     </View>
   )
 }
-
 
 const makeStyles = (c: ThemeColors, dark: boolean) =>
   StyleSheet.create({

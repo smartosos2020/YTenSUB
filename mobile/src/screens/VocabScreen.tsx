@@ -1,7 +1,7 @@
 import React from 'react'
 import { ActivityIndicator, Alert, FlatList, Image, Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import * as Speech from 'expo-speech'
-import { VocabItem, vocabRemove } from '../lib/storage'
+import { storageErrorMessage, VocabItem, vocabRemove } from '../lib/storage'
 import { ThemeColors, useTheme } from '../lib/theme'
 import { VolumeIcon } from '../components/icons'
 import SyncSheet from '../components/SyncSheet'
@@ -15,10 +15,24 @@ interface Props {
 function VisualThumb({ item, styles }: { item: VocabItem; styles: ReturnType<typeof makeStyles> }): React.JSX.Element {
   const [visual, setVisual] = React.useState<MobileVocabVisual | null>(null)
   const [loading, setLoading] = React.useState(true)
+  // 请求序号：只采用最后一次请求的结果（防止旧请求迟到覆盖新图），卸载后不再 setState
+  const requestRef = React.useRef(0)
+  const mountedRef = React.useRef(true)
+  React.useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const load = React.useCallback((refresh = false): void => {
+    const req = ++requestRef.current
+    const current = (): boolean => mountedRef.current && requestRef.current === req
     setLoading(true)
-    void vocabVisualGet(item, refresh).then(setVisual).finally(() => setLoading(false))
+    void vocabVisualGet(item, refresh)
+      .then((result) => { if (current()) setVisual(result) })
+      .catch(() => { /* 配图失败按无图显示 */ })
+      .finally(() => { if (current()) setLoading(false) })
   }, [item])
 
   React.useEffect(() => load(false), [load])
@@ -67,7 +81,9 @@ export default function VocabScreen({ vocab, onVocabChanged }: Props): React.JSX
         text: '删除',
         style: 'destructive',
         onPress: () => {
-          void vocabRemove(item.id).then(onVocabChanged)
+          vocabRemove(item.id)
+            .then(onVocabChanged)
+            .catch((e) => Alert.alert('删除失败', storageErrorMessage(e, '删除')))
         }
       }
     ])

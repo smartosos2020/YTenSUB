@@ -1,17 +1,34 @@
 import { formatSubtitleGloss } from '../../../src/shared/subtitle-gloss'
-import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { FlatList, ListRenderItemInfo, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import * as Speech from 'expo-speech'
 import { Cue, findActiveCueIndex } from '../lib/captions'
 import { lemmatize } from '../lib/lemma'
 import { translate, TranslateResult, wordTierTag } from '../lib/translate'
-import { VocabItem, vocabAdd, vocabRemove } from '../lib/storage'
+import { storageErrorMessage, VocabItem, vocabAdd, vocabRemove } from '../lib/storage'
 import { ThemeColors, useTheme } from '../lib/theme'
 import { VolumeIcon, XIcon } from './icons'
 
 /** 去掉单词首尾标点，保留字母/数字/撇号（与桌面端 cleanWord 同规则） */
 export function cleanWord(w: string): string {
   return w.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, '')
+}
+
+/** 一句字幕预切好的片段：空白/标点原样输出，单词带词元（每条 cue 只算一次） */
+export interface CueToken {
+  part: string
+  word?: string
+  lemma?: string
+  wordEnd?: number
+}
+
+export function tokenizeCue(text: string): CueToken[] {
+  return text.split(/(\s+)/).map((part) => {
+    if (/^\s*$/.test(part)) return { part }
+    const word = cleanWord(part)
+    if (!word) return { part }
+    return { part, word, lemma: lemmatize(word), wordEnd: part.indexOf(word) + word.length }
+  })
 }
 
 /** 中文字幕按时间轴对齐到英文字幕：取英文 cue 中点落在哪条中文 cue 里 */
@@ -38,7 +55,10 @@ interface Props {
   cues: Cue[]
   /** 与 cues 等长对齐的中文字幕 */
   zhLines: (string | null)[] | null
-  time: number
+  /** 当前句下标（BrowseScreen 只在变化时更新，避免 250ms 一次全列表重绘） */
+  activeIdx: number
+  /** 读取当前播放进度（收藏生词时记录时间点） */
+  getTime: () => number
   /** 生词词元集合：命中时用主题色高亮 */
   knownLemmas: Set<string>
   /** 点词（非当前句卡片）：底部弹窗翻译 */
@@ -57,9 +77,9 @@ interface Props {
   onInlineClose?: () => void
 }
 
-/** 把一句文本渲染成可点击的单词序列 */
+/** 把一句预切好的文本渲染成可点击的单词序列（词元已预先算好，这里只查集合） */
 function WordRow({
-  text,
+  tokens,
   knownLemmas,
   savedTranslations,
   knownColor,
@@ -67,7 +87,7 @@ function WordRow({
   textStyle,
   onWord
 }: {
-  text: string
+  tokens: CueToken[]
   knownLemmas: Set<string>
   savedTranslations: ReadonlyMap<string, string>
   knownColor: string
@@ -77,19 +97,16 @@ function WordRow({
 }): React.JSX.Element {
   return (
     <Text style={textStyle}>
-      {text.split(/(\s+)/).map((part, i) => {
-        if (/^\s*$/.test(part)) return <Text key={i}>{part}</Text>
-        const word = cleanWord(part)
-        if (!word) return <Text key={i}>{part}</Text>
-        const lemma = lemmatize(word)
-        const known = knownLemmas.has(lemma)
-        const translation = savedTranslations.get(lemma)
-        const wordEnd = part.indexOf(word) + word.length
+      {tokens.map((t, i) => {
+        if (t.word === undefined || t.lemma === undefined || t.wordEnd === undefined) return <Text key={i}>{t.part}</Text>
+        const word = t.word
+        const known = knownLemmas.has(t.lemma)
+        const translation = savedTranslations.get(t.lemma)
         return (
           <Text key={i} style={[known && { color: knownColor }, highlightStyle]} onPress={() => onWord(word)}>
-            {part.slice(0, wordEnd)}
+            {t.part.slice(0, t.wordEnd)}
             {translation && <Text style={known && !highlightStyle && staticStyles.wordGloss}>[{translation}]</Text>}
-            {part.slice(wordEnd)}
+            {t.part.slice(t.wordEnd)}
           </Text>
         )
       })}
@@ -120,12 +137,15 @@ function InlineWordCard({
   const { dark, colors } = useTheme()
   const styles = useMemo(() => makeStyles(colors, dark), [colors, dark])
   const [result, setResult] = useState<TranslateResult | null | 'loading'>('loading')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
   const savedItem = vocab.find((v) => lemmatize(v.text) === lemmatize(word)) ?? null
   const tier = wordTierTag(word)
 
   useEffect(() => {
     let alive = true
     setResult('loading')
+    setError('')
     void translate(word).then((r) => alive && setResult(r))
     return () => {
       alive = false
@@ -133,21 +153,31 @@ function InlineWordCard({
   }, [word])
 
   const toggle = async (): Promise<void> => {
-    if (savedItem) {
-      await vocabRemove(savedItem.id).catch(() => {})
-    } else {
-      if (!result || result === 'loading') return
-      await vocabAdd({
-        text: lemmatize(word),
-        translation: result.translation,
-        phonetic: result.phonetic,
-        videoId,
-        videoTitle,
-        timestamp: Math.floor(time),
-        sentence
-      }).catch(() => {})
+    if (saving) return
+    if (!savedItem && (!result || result === 'loading')) return
+    setError('')
+    setSaving(true)
+    try {
+      if (savedItem) {
+        await vocabRemove(savedItem.id)
+      } else if (result && result !== 'loading') {
+        await vocabAdd({
+          text: lemmatize(word),
+          translation: result.translation,
+          phonetic: result.phonetic,
+          videoId,
+          videoTitle,
+          timestamp: Math.floor(time),
+          sentence
+        })
+      }
+      onVocabChanged()
+    } catch (e) {
+      // 写入失败要让用户知道（不能显示成“已在生词本”）
+      setError(storageErrorMessage(e, savedItem ? '移除' : '收藏'))
+    } finally {
+      setSaving(false)
     }
-    onVocabChanged()
   }
 
   return (
@@ -176,19 +206,87 @@ function InlineWordCard({
       )}
       <TouchableOpacity
         style={[styles.inlineAddBtn, savedItem && styles.inlineAddBtnSaved]}
+        disabled={saving}
         onPress={() => void toggle()}
       >
         <Text style={styles.inlineAddText}>{savedItem ? '已在生词本（点击移除）' : '+ 加入生词本'}</Text>
       </TouchableOpacity>
+      {error ? <Text style={styles.inlineError}>{error}</Text> : null}
     </View>
   )
 }
+
+type Styles = ReturnType<typeof makeStyles>
+
+interface RowProps {
+  cue: Cue
+  tokens: CueToken[]
+  zh: string | null
+  isActive: boolean
+  styles: Styles
+  accent: string
+  knownLemmas: Set<string>
+  savedTranslations: ReadonlyMap<string, string>
+  onWord: (word: string, sentence: string) => void
+  onSeek: (t: number) => void
+  onActiveWord: (word: string, sentence: string) => void
+  /** 仅当前句：展开的内嵌翻译卡 */
+  inline: React.ReactNode
+}
+
+/** 单条字幕卡片：memo 化，只有当前句切换/生词变化时才重绘对应行 */
+const CaptionRow = React.memo(function CaptionRow({
+  cue,
+  tokens,
+  zh,
+  isActive,
+  styles,
+  accent,
+  knownLemmas,
+  savedTranslations,
+  onWord,
+  onSeek,
+  onActiveWord,
+  inline
+}: RowProps): React.JSX.Element {
+  if (isActive) {
+    return (
+      <View style={styles.activeCard}>
+        <WordRow
+          tokens={tokens}
+          knownLemmas={knownLemmas}
+          savedTranslations={savedTranslations}
+          knownColor={accent}
+          highlightStyle={styles.activeWord}
+          textStyle={styles.activeEn}
+          onWord={(word) => onActiveWord(word, cue.text)}
+        />
+        {zh ? <Text style={styles.activeZh}>{zh}</Text> : null}
+        {inline}
+      </View>
+    )
+  }
+  return (
+    <TouchableOpacity activeOpacity={0.85} onPress={() => onSeek(cue.start)} style={styles.card}>
+      <WordRow
+        tokens={tokens}
+        knownLemmas={knownLemmas}
+        savedTranslations={savedTranslations}
+        knownColor={accent}
+        textStyle={styles.cardEn}
+        onWord={(word) => onWord(word, cue.text)}
+      />
+      {zh ? <Text style={styles.cardZh}>{zh}</Text> : null}
+    </TouchableOpacity>
+  )
+})
 
 /** 竖屏播放页下部：字幕卡片列表（当前句高亮大卡 + 内嵌翻译，其余为普通卡片） */
 export default function CaptionList({
   cues,
   zhLines,
-  time,
+  activeIdx,
+  getTime,
   knownLemmas,
   onWord,
   onSeek,
@@ -206,20 +304,96 @@ export default function CaptionList({
     () => new Map(vocab.map((item) => [lemmatize(item.text), formatSubtitleGloss(item.translation)])),
     [vocab]
   )
+  // 每条 cue 只切词 + 词元化一次（原先每次渲染每个词都重新 lemmatize）
+  const tokenized = useMemo(() => cues.map((c) => tokenizeCue(c.text)), [cues])
   const listRef = useRef<FlatList<Cue>>(null)
-  const activeIdx = useMemo(() => findActiveCueIndex(cues, time), [cues, time])
-  // 当前句卡片里展开的词
-  const [expanded, setExpanded] = useState<{ word: string; sentence: string } | null>(null)
+  // 当前句卡片里展开的词（记录展开时的播放进度，收藏时写入）
+  const [expanded, setExpanded] = useState<{ word: string; sentence: string; time: number } | null>(null)
+  const activeIdxRef = useRef(activeIdx)
+  activeIdxRef.current = activeIdx
+  const scrollRetries = useRef<{ index: number; count: number }>({ index: -1, count: 0 })
 
   useEffect(() => {
     if (activeIdx < 0 || cues.length === 0) return
     try {
       listRef.current?.scrollToIndex({ index: activeIdx, viewPosition: 0.3, animated: true })
     } catch {
-      // 布局未就绪时滚动失败可忽略，下一次 tick 会重试
+      // 布局未就绪时滚动失败可忽略，下一次切句会重试
     }
     setExpanded(null) // 切句自动收起内嵌翻译
   }, [activeIdx, cues.length])
+
+  /** 远处的行还没渲染（无 getItemLayout）：先按平均行高跳到附近让它渲染，下一帧再精确滚动；同一行最多重试 3 次 */
+  const onScrollToIndexFailed = useCallback(
+    (info: { index: number; highestMeasuredFrameIndex: number; averageItemLength: number }): void => {
+      if (scrollRetries.current.index !== info.index) scrollRetries.current = { index: info.index, count: 0 }
+      if (scrollRetries.current.count >= 3) return
+      scrollRetries.current.count++
+      listRef.current?.scrollToOffset({ offset: Math.max(0, info.averageItemLength * info.index), animated: false })
+      requestAnimationFrame(() => {
+        if (activeIdxRef.current !== info.index) return
+        try {
+          listRef.current?.scrollToIndex({ index: info.index, viewPosition: 0.3, animated: true })
+        } catch {
+          /* 仍未就绪：等下一次切句 */
+        }
+      })
+    },
+    []
+  )
+
+  const onActiveWord = useCallback(
+    (word: string, sentence: string): void => {
+      setExpanded({ word, sentence, time: getTime() })
+      onInlineOpen?.()
+    },
+    [getTime, onInlineOpen]
+  )
+
+  const closeInline = useCallback((): void => {
+    setExpanded(null)
+    onInlineClose?.()
+  }, [onInlineClose])
+
+  const inline = useMemo(
+    () =>
+      expanded ? (
+        <InlineWordCard
+          word={expanded.word}
+          sentence={expanded.sentence}
+          vocab={vocab}
+          onVocabChanged={onVocabChanged}
+          videoId={videoId}
+          videoTitle={videoTitle}
+          time={expanded.time}
+          onClose={closeInline}
+        />
+      ) : null,
+    [expanded, vocab, onVocabChanged, videoId, videoTitle, closeInline]
+  )
+
+  const renderItem = useCallback(
+    ({ item, index }: ListRenderItemInfo<Cue>): React.JSX.Element => {
+      const isActive = index === activeIdx
+      return (
+        <CaptionRow
+          cue={item}
+          tokens={tokenized[index] ?? []}
+          zh={showZh ? (zhLines?.[index] ?? null) : null}
+          isActive={isActive}
+          styles={styles}
+          accent={colors.accent}
+          knownLemmas={knownLemmas}
+          savedTranslations={savedTranslations}
+          onWord={onWord}
+          onSeek={onSeek}
+          onActiveWord={onActiveWord}
+          inline={isActive ? inline : null}
+        />
+      )
+    },
+    [activeIdx, tokenized, showZh, zhLines, styles, colors.accent, knownLemmas, savedTranslations, onWord, onSeek, onActiveWord, inline]
+  )
 
   return (
     <FlatList
@@ -227,61 +401,11 @@ export default function CaptionList({
       style={styles.list}
       data={cues}
       keyExtractor={(_, i) => String(i)}
-      onScrollToIndexFailed={() => {}}
-      renderItem={({ item, index }) => {
-        const isActive = index === activeIdx
-        if (isActive) {
-          return (
-            <View style={styles.activeCard}>
-              <WordRow
-                text={item.text}
-                knownLemmas={knownLemmas}
-                savedTranslations={savedTranslations}
-                knownColor={colors.accent}
-                highlightStyle={styles.activeWord}
-                textStyle={styles.activeEn}
-                onWord={(word) => {
-                  setExpanded({ word, sentence: item.text })
-                  onInlineOpen?.()
-                }}
-              />
-              {showZh && zhLines?.[index] ? <Text style={styles.activeZh}>{zhLines[index]}</Text> : null}
-              {expanded && (
-                <InlineWordCard
-                  word={expanded.word}
-                  sentence={expanded.sentence}
-                  vocab={vocab}
-                  onVocabChanged={onVocabChanged}
-                  videoId={videoId}
-                  videoTitle={videoTitle}
-                  time={time}
-                  onClose={() => {
-                    setExpanded(null)
-                    onInlineClose?.()
-                  }}
-                />
-              )}
-            </View>
-          )
-        }
-        return (
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() => onSeek(item.start)}
-            style={styles.card}
-          >
-            <WordRow
-              text={item.text}
-              knownLemmas={knownLemmas}
-              savedTranslations={savedTranslations}
-              knownColor={colors.accent}
-              textStyle={styles.cardEn}
-              onWord={(word) => onWord(word, item.text)}
-            />
-            {showZh && zhLines?.[index] ? <Text style={styles.cardZh}>{zhLines[index]}</Text> : null}
-          </TouchableOpacity>
-        )
-      }}
+      onScrollToIndexFailed={onScrollToIndexFailed}
+      renderItem={renderItem}
+      windowSize={7}
+      initialNumToRender={12}
+      maxToRenderPerBatch={8}
       ListEmptyComponent={
         <View style={styles.empty}>
           <Text style={styles.emptyText}>打开一个带字幕的视频，字幕会显示在这里</Text>
@@ -353,6 +477,7 @@ const makeStyles = (c: ThemeColors, dark: boolean) =>
   },
   inlineAddBtnSaved: { backgroundColor: 'rgba(62,207,142,0.25)' },
   inlineAddText: { color: c.text, fontSize: 12 },
+  inlineError: { color: '#ff6b6b', fontSize: 12, lineHeight: 18, marginTop: 6 },
   empty: { padding: 32, alignItems: 'center' },
   emptyText: { color: c.subtext, fontSize: 14 }
 })

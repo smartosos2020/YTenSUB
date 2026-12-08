@@ -2,11 +2,12 @@ import React, { useMemo, useState } from 'react'
 import { CameraView, useCameraPermissions } from 'expo-camera'
 import { Modal, Pressable, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { normalizeAddr, pullFromDesktop, pushToDesktop } from '../lib/sync'
+import { normalizeAddr, pullFromDesktop, pushToDesktop, SyncAuthError, SyncPayloadError } from '../lib/sync'
+import { isStorageReadError, storageErrorMessage } from '../lib/storage'
+import { secretGet, secretSet, SYNC_TOKEN_SLOT } from '../lib/secure-store'
 import { ThemeColors, useTheme } from '../lib/theme'
 
 const ADDR_KEY = 'ytensub:sync-addr'
-const TOKEN_KEY = 'ytensub:sync-token'
 
 interface Props {
   visible: boolean
@@ -48,14 +49,22 @@ export default function SyncSheet({ visible, onClose, onSynced }: Props): React.
     setMsg('')
     try {
       await AsyncStorage.setItem(ADDR_KEY, base)
-      const token = await AsyncStorage.getItem(TOKEN_KEY)
+      const token = await secretGet(SYNC_TOKEN_SLOT)
       const result = await fn(base, token)
       setMsg(`${verb}成功：生词 ${result.vocab} 条，跟读脚本 ${result.shadowing} 部`)
       onSynced()
     } catch (error) {
-      setMsg(String(error).includes('401')
-        ? '配对已失效，请在电脑端重新显示配对码并扫码'
-        : `${verb}失败：连不上电脑（确认电脑端已开启同步、同一 WiFi）`)
+      if (error instanceof SyncAuthError) {
+        // 电脑端已轮换配对码：旧 token 作废，提示重新扫码
+        await secretSet(SYNC_TOKEN_SLOT, null).catch(() => {})
+        setMsg('配对已失效，请在电脑端重新显示配对码并扫码')
+      } else if (error instanceof SyncPayloadError) {
+        setMsg(`${verb}失败：${error.message}`)
+      } else if (isStorageReadError(error)) {
+        setMsg(storageErrorMessage(error, verb))
+      } else {
+        setMsg(`${verb}失败：连不上电脑（确认电脑端已开启同步、同一 WiFi）`)
+      }
     } finally {
       setBusy(false)
     }
@@ -88,7 +97,8 @@ export default function SyncSheet({ visible, onClose, onSynced }: Props): React.
         ? normalizeAddr(pair.baseUrl ?? '')
         : null
       if (!base || !pair.token) throw new Error('invalid pairing code')
-      await AsyncStorage.multiSet([[ADDR_KEY, base], [TOKEN_KEY, pair.token]])
+      await AsyncStorage.setItem(ADDR_KEY, base)
+      await secretSet(SYNC_TOKEN_SLOT, pair.token)
       setAddr(base)
       setScanning(false)
       setMsg('配对成功。手机和电脑需连接同一个 WiFi。')
@@ -126,7 +136,7 @@ export default function SyncSheet({ visible, onClose, onSynced }: Props): React.
             value={addr}
             onChangeText={(value) => {
               setAddr(value)
-              void AsyncStorage.removeItem(TOKEN_KEY)
+              void secretSet(SYNC_TOKEN_SLOT, null).catch(() => {})
             }}
             placeholder="电脑地址（配对码可自动填写）"
             placeholderTextColor={colors.subtext}

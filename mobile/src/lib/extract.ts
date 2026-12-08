@@ -6,12 +6,11 @@
  * 只回传 baseUrl，由 RN 侧全局 fetch（无浏览器指纹、无 cookie）抓取正文。
  */
 
-/** 常驻探针：250ms 上报播放进度与当前 videoId（SPA 导航不刷新页面，靠轮询发现换视频）。
- *  另带诊断：包装 pause() 抓调用方堆栈；play() 结果经 postMessage 回传 */
-export const PROBE_SCRIPT = `
-(function() {
-  if (window.__ytensubProbe) return
-  window.__ytensubProbe = true
+/** 是否开发构建（node 单测环境没有 __DEV__ 全局） */
+const IS_DEV = typeof __DEV__ !== 'undefined' && __DEV__
+
+/** 仅开发构建注入：包装 pause() 抓调用方堆栈（release 不收集页面堆栈） */
+const PAUSE_STACK_DIAG = `
   try {
     var origPause = HTMLMediaElement.prototype.pause
     HTMLMediaElement.prototype.pause = function() {
@@ -21,6 +20,16 @@ export const PROBE_SCRIPT = `
       return origPause.apply(this, arguments)
     }
   } catch (e) {}
+`
+
+/** 常驻探针：250ms 上报播放进度、当前 videoId 与是否播完（SPA 导航不刷新页面，靠轮询发现换视频）。
+ *  debug=true 时另带诊断：包装 pause() 抓调用方堆栈 */
+export function probeScript(debug: boolean): string {
+  return `
+(function() {
+  if (window.__ytensubProbe) return
+  window.__ytensubProbe = true
+${debug ? PAUSE_STACK_DIAG : ''}
   setInterval(function() {
     var m = location.pathname === '/watch'
       ? new URLSearchParams(location.search).get('v')
@@ -32,11 +41,15 @@ export const PROBE_SCRIPT = `
       url: location.href,
       time: v ? v.currentTime : 0,
       duration: v ? (v.duration || 0) : 0,
-      paused: v ? v.paused : true
+      paused: v ? v.paused : true,
+      ended: v ? !!v.ended : false
     }))
   }, 250)
 })()
 `
+}
+
+export const PROBE_SCRIPT = probeScript(IS_DEV)
 
 /** 带结果回传的 play()：autoplay 策略拦截会 reject，原因 postMessage 回来；
  *  另挂 pause 事件监听（任何路径的暂停都会触发，包括内部路径），并回报元素状态 */

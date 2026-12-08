@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, Animated, Image, Linking, PanResponder, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { ActivityIndicator, Alert, Animated, Image, Linking, PanResponder, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import * as Speech from 'expo-speech'
-import { MASTERED_LEVEL, VocabItem, vocabReview } from '../lib/storage'
+import { MASTERED_LEVEL, storageErrorMessage, VocabItem, vocabReview } from '../lib/storage'
 import { ThemeColors, useTheme } from '../lib/theme'
 import { VolumeIcon } from '../components/icons'
 import { MobileVocabVisual, vocabVisualGet } from '../lib/vocabVisual'
@@ -49,6 +49,9 @@ export default function ReviewScreen({ vocab, onVocabChanged }: Props): React.JS
   }, [vocab])
 
   const item = queue?.[0]
+  // 当前卡片 id：配图请求回来时比对，旧卡片的结果不显示到新卡片上
+  const currentIdRef = useRef<string | undefined>(item?.id)
+  currentIdRef.current = item?.id
 
   useEffect(() => {
     let active = true
@@ -57,6 +60,7 @@ export default function ReviewScreen({ vocab, onVocabChanged }: Props): React.JS
     setVisualLoading(true)
     void vocabVisualGet(item)
       .then((result) => { if (active) setVisual(result) })
+      .catch(() => { /* 配图失败按无图显示 */ })
       .finally(() => { if (active) setVisualLoading(false) })
     return () => { active = false }
   }, [item?.id])
@@ -64,7 +68,9 @@ export default function ReviewScreen({ vocab, onVocabChanged }: Props): React.JS
   const grade = (known: boolean): void => {
     if (!item) return
     const level = known ? Math.min((item.reviewLevel ?? -1) + 1, MASTERED_LEVEL) : 0
-    void vocabReview(item.id, level).then(onVocabChanged).catch(() => {})
+    vocabReview(item.id, level)
+      .then(onVocabChanged)
+      .catch((e) => Alert.alert('复习结果未保存', storageErrorMessage(e, '保存复习结果')))
     setQueue((q) => (q ?? []).slice(1))
   }
 
@@ -73,8 +79,12 @@ export default function ReviewScreen({ vocab, onVocabChanged }: Props): React.JS
 
   const refreshVisual = (): void => {
     if (!item) return
+    const id = item.id
     setVisualLoading(true)
-    void vocabVisualGet(item, true).then(setVisual).finally(() => setVisualLoading(false))
+    void vocabVisualGet(item, true)
+      .then((result) => { if (currentIdRef.current === id) setVisual(result) })
+      .catch(() => { /* 换图失败保持原样 */ })
+      .finally(() => { if (currentIdRef.current === id) setVisualLoading(false) })
   }
 
   const pan = useRef(

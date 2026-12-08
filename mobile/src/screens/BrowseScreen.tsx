@@ -1,17 +1,26 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react'
-import { Animated, AppState, Easing, PanResponder, PermissionsAndroid, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { Alert, Animated, AppState, Easing, Linking, PanResponder, PermissionsAndroid, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { WebView, WebViewMessageEvent } from 'react-native-webview'
+import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes'
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake'
 import Svg, { Polygon, Polyline } from 'react-native-svg'
 import CaptionList, { alignZh } from '../components/CaptionList'
 import TranslateSheet from '../components/TranslateSheet'
-import { Cue, parseCaptionText } from '../lib/captions'
+import { Cue, findActiveCueIndex, parseCaptionText } from '../lib/captions'
 import { extractScript, PAUSE_SCRIPT, PLAY_DIAG_SCRIPT, PLAY_SCRIPT, PROBE_SCRIPT, QUALITY_LOW_SCRIPT, QUALITY_RESTORE_SCRIPT, seekScript, VISIBILITY_SPOOF } from '../lib/extract'
-import { authCache, fetchProCues, loadSession } from '../lib/auth'
+import { fetchProCues, getSession } from '../lib/auth'
 import { loadAvailableCaptions } from '../../../src/shared/caption-loader'
 import { capcacheGet, capcachePut } from '../lib/capcache'
 import { lemmatize } from '../lib/lemma'
-import { favList, favToggle, VocabItem } from '../lib/storage'
+import { favList, favToggle, storageErrorMessage, VocabItem } from '../lib/storage'
+import {
+  ExtractPayload,
+  isGoogleAuthUrl,
+  isYouTubeUrl,
+  navigationDecision,
+  parseBridgeMessage,
+  watchUrl
+} from '../lib/webview-bridge'
 import { useTheme } from '../lib/theme'
 import { MoonIcon, SunIcon } from '../components/icons'
 import { BgPlayer, onMediaAction } from '../../modules/bg-player'
@@ -26,35 +35,52 @@ const DESKTOP_UA =
 const GOOGLE_UA =
   'Mozilla/5.0 (Linux; Android 14; PJX110) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.6478.71 Mobile Safari/537.36'
 
+/** 外部打开视频的请求：nonce 每次递增，同一视频重复打开也能触发 */
+export interface OpenVideoRequest {
+  videoId: string
+  nonce: number
+}
+
 interface Props {
   vocab: VocabItem[]
   onVocabChanged: () => void
-  /** 外部请求打开的视频（精选页联动）；消费后回调清空 */
-  openVideoId?: string | null
+  /** 外部请求打开的视频（精选/收藏页联动）；消费后回调清空 */
+  openRequest?: OpenVideoRequest | null
   onVideoHandled?: () => void
 }
 
 /** 竖屏浏览页：上部 WebView 播放视频，下部滚动字幕（点词翻译、点行 seek） */
-export default function BrowseScreen({ vocab, onVocabChanged, openVideoId, onVideoHandled }: Props): React.JSX.Element {
+export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVideoHandled }: Props): React.JSX.Element {
   const wvRef = useRef<WebView>(null)
-  const [url, setUrl] = useState(HOME)
-
-  // 精选页联动：外部带 videoId 进来时切到该视频
-  React.useEffect(() => {
-    if (!openVideoId) return
-    lastExtractRef.current = '' // Reopening the same favorite must retry a previous failed load.
-    captionJobRef.current++
-    if (captionTimer.current) clearTimeout(captionTimer.current)
-    setUrl(`https://www.youtube.com/watch?v=${openVideoId}`)
-    onVideoHandled?.()
-  }, [openVideoId, onVideoHandled])
+  // 受控 source：只在需要换页时改；WebView 内部导航不会回写这里，所以另用 urlRef 判断是否过期
+  const [url, setUrlState] = useState(HOME)
+  const urlRef = useRef(HOME)
+  const setUrl = useCallback((next: string): void => {
+    urlRef.current = next
+    setUrlState(next)
+  }, [])
   const [videoId, setVideoId] = useState('')
+  const videoIdRef = useRef('')
   const [videoTitle, setVideoTitle] = useState('')
   const [videoChannel, setVideoChannel] = useState('')
-  const [time, setTime] = useState(0)
-  const [cues, setCues] = useState<Cue[]>([])
+  // 播放进度只进 ref（250ms 一次的 tick 不触发渲染）；界面只关心当前句下标
+  const timeRef = useRef(0)
+  const getTime = useCallback((): number => timeRef.current, [])
+  const [cues, setCuesState] = useState<Cue[]>([])
+  const cuesRef = useRef<Cue[]>([])
+  const [activeIdx, setActiveIdx] = useState(-1)
+  /** 按当前进度重算当前句；下标不变不触发渲染 */
+  const updateActive = useCallback((): void => {
+    const idx = findActiveCueIndex(cuesRef.current, timeRef.current)
+    setActiveIdx((prev) => (prev === idx ? prev : idx))
+  }, [])
+  const setCues = useCallback((next: Cue[]): void => {
+    cuesRef.current = next
+    setCuesState(next)
+    updateActive()
+  }, [updateActive])
   const [zhLines, setZhLines] = useState<(string | null)[] | null>(null)
-  const [sel, setSel] = useState<{ word: string; sentence: string } | null>(null)
+  const [sel, setSel] = useState<{ word: string; sentence: string; time: number } | null>(null)
   const [paused, setPaused] = useState(true)
   // 字幕区收缩：收缩后网页区占满剩余空间
   const [subsCollapsed, setSubsCollapsed] = useState(false)
@@ -105,6 +131,23 @@ export default function BrowseScreen({ vocab, onVocabChanged, openVideoId, onVid
   const extractRequestRef = useRef(0)
   const captionAttempts = useRef(0)
   const captionTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // 精选/收藏页联动：每个打开请求带 nonce。WebView 内部跳转不会更新受控 url，
+  // 所以目标与受控 url 相同（state 已过期）时改用注入脚本显式导航，避免 React 跳过更新。
+  const openNonce = openRequest?.nonce
+  React.useEffect(() => {
+    if (!openRequest) return
+    onVideoHandled?.()
+    const target = watchUrl(openRequest.videoId)
+    if (!target) return
+    lastExtractRef.current = '' // Reopening the same favorite must retry a previous failed load.
+    captionJobRef.current++
+    if (captionTimer.current) clearTimeout(captionTimer.current)
+    if (videoIdRef.current === openRequest.videoId) return // 已在播该视频：探针下一拍会重新加载字幕
+    if (urlRef.current !== target) setUrl(target)
+    else wvRef.current?.injectJavaScript(`location.assign(${JSON.stringify(target)});true;`)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openNonce])
 
   React.useEffect(() => () => {
     captionJobRef.current++
@@ -180,13 +223,15 @@ export default function BrowseScreen({ vocab, onVocabChanged, openVideoId, onVid
     if (videoId) updateBg(!paused, videoTitle)
   }, [paused, videoTitle, videoId])
 
-  // 后台降画质：进后台/息屏时压到 144p（省视频流流量），回前台恢复原清晰度
+  // 后台降画质：进后台/息屏时压到 144p（省视频流流量），回前台恢复原清晰度；
+  // 后台期间不刷新字幕高亮，回前台时按最新进度补算一次
   React.useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => {
       wvRef.current?.injectJavaScript(s === 'active' ? QUALITY_RESTORE_SCRIPT : QUALITY_LOW_SCRIPT)
+      if (s === 'active') updateActive()
     })
     return () => sub.remove()
-  }, [])
+  }, [updateActive])
 
   // 媒体卡片/锁屏按钮：原生侧走音频焦点通道直接控制 WebView（后台页面 JS 冻结，注入无效）。
   // 这里只同步"用户主动暂停"标记，让息屏自动续播不顶回
@@ -241,21 +286,28 @@ export default function BrowseScreen({ vocab, onVocabChanged, openVideoId, onVid
       return
     }
     let alive = true
-    void favList().then((list) => {
-      if (alive) setIsFav(list.some((f) => f.videoId === videoId))
-    })
+    void favList()
+      .then((list) => {
+        if (alive) setIsFav(list.some((f) => f.videoId === videoId))
+      })
+      .catch(() => {
+        /* 读取失败：星标保持未收藏态，点击时会提示错误 */
+      })
     return () => {
       alive = false
     }
   }, [videoId])
 
-  /** 悬浮星标：收藏/取消收藏当前视频 */
+  /** 悬浮星标：收藏/取消收藏当前视频；存储失败提示用户（不假装成功） */
   const onFavPress = (): void => {
     if (!videoId) return
-    void favToggle({ videoId, title: videoTitle, channel: videoChannel }).then(setIsFav)
+    favToggle({ videoId, title: videoTitle, channel: videoChannel })
+      .then(setIsFav)
+      .catch((e) => Alert.alert('收藏失败', storageErrorMessage(e, '收藏')))
   }
 
-  /** 抓取字幕正文（RN 侧全局 fetch，无 cookie 无浏览器指纹），失败静默 */
+  /** 抓取字幕正文（RN 侧全局 fetch，无 cookie 无浏览器指纹），失败静默。
+   *  地址已在 webview-bridge 校验为 https://www.youtube.com/api/timedtext */
   const fetchText = async (u: string | null): Promise<string | null> => {
     if (!u) return null
     const controller = new AbortController()
@@ -272,15 +324,7 @@ export default function BrowseScreen({ vocab, onVocabChanged, openVideoId, onVid
     }
   }
 
-  const handleExtract = useCallback(async (p: {
-    ok: boolean
-    videoId?: string
-    title?: string
-    channel?: string
-    hasCaptions?: boolean
-    enBaseUrl?: string | null
-    zhBaseUrl?: string | null
-  }, requestId: number): Promise<void> => {
+  const handleExtract = useCallback(async (p: ExtractPayload, requestId: number): Promise<void> => {
     const job = captionJobRef.current
     if (requestId !== extractRequestRef.current) return
     if (captionTimer.current) clearTimeout(captionTimer.current)
@@ -314,25 +358,22 @@ export default function BrowseScreen({ vocab, onVocabChanged, openVideoId, onVid
       en,
       zh: zh.length > 0 ? zh : null
     }).catch(() => {})
-  }, [retryLiveCaptions])
+  }, [retryLiveCaptions, setCues])
 
   const onMessage = useCallback(
     (e: WebViewMessageEvent): void => {
-      let msg: { kind?: string; requestId?: number; videoId?: string; time?: number; duration?: number; paused?: boolean; payload?: Parameters<typeof handleExtract>[0] }
-      try {
-        msg = JSON.parse(e.nativeEvent.data)
-      } catch {
-        return
-      }
+      // 信任边界：只接受 YouTube 页面发来的、形状正确的消息（广告 iframe/其他网站的伪造消息直接丢弃）
+      const msg = parseBridgeMessage(e.nativeEvent.url, e.nativeEvent.data)
+      if (!msg) return
       if (msg.kind === 'tick') {
-        setTime(msg.time ?? 0)
-        setPaused(msg.paused ?? true)
-        // 后台诊断：App 不在前台时把页面心跳打进 Metro 日志（息屏后 renderer 是否活着、YouTube 是否自停）
+        timeRef.current = msg.time
+        if (pausedRef.current !== msg.paused) setPaused(msg.paused)
         if (AppState.currentState !== 'active') {
-          if (__DEV__) console.log('[bg-tick]', JSON.stringify({ t: msg.time, paused: msg.paused }))
+          // 后台：不刷新字幕界面（息屏时不做无用渲染）
+          if (__DEV__) console.log('[bg-tick]', JSON.stringify({ t: msg.time, paused: msg.paused, ended: msg.ended }))
           // 后台续播：YouTube 在息屏/切后台时会自行暂停，这里顶回去；
-          // 用户在前台主动暂停过的不顶（尊重用户意愿）
-          if (msg.paused && !userPausedRef.current) {
+          // 用户在前台主动暂停过的不顶（尊重用户意愿）；已播完的不顶（否则从头循环播放、一直持有唤醒锁）
+          if (msg.paused && !msg.ended && !userPausedRef.current) {
             const now = Date.now()
             if (now - lastPlayInjectRef.current > 800) {
               lastPlayInjectRef.current = now
@@ -341,10 +382,12 @@ export default function BrowseScreen({ vocab, onVocabChanged, openVideoId, onVid
             }
           }
         } else {
+          updateActive()
           // 前台期间的暂停视为用户主动行为
-          userPausedRef.current = msg.paused ?? true
+          userPausedRef.current = msg.paused
         }
         const id = msg.videoId ?? ''
+        videoIdRef.current = id
         setVideoId((prev) => (prev === id ? prev : id))
         // 每次导航建立独立任务：缓存 → Worker → 可重试的在线提取。
         if (id !== lastExtractRef.current) {
@@ -361,12 +404,12 @@ export default function BrowseScreen({ vocab, onVocabChanged, openVideoId, onVid
           void loadAvailableCaptions({
             readCache: () => capcacheGet(id),
             readRemote: async () => {
-              const session = authCache.session ?? await loadSession()
+              const session = await getSession()
               if (!session || !isCurrent()) return null
               const en = await fetchProCues(session.token, id)
               if (!en.length || !isCurrent()) return null
               BgPlayer.log(`captions worker result=${en.length} video=${id}`)
-              const favorite = (await favList()).find(item => item.videoId === id)
+              const favorite = (await favList().catch(() => [])).find(item => item.videoId === id)
               const entry = { title: favorite?.title ?? '', en, zh: null, touchedAt: Date.now() }
               void capcachePut(id, entry).catch(() => {})
               return entry
@@ -383,28 +426,39 @@ export default function BrowseScreen({ vocab, onVocabChanged, openVideoId, onVid
             }
           })
         }
-      } else if (msg.kind === 'extract' && msg.payload && typeof msg.requestId === 'number') {
+      } else if (msg.kind === 'extract') {
         void handleExtract(msg.payload, msg.requestId)
-      } else if ((msg as { kind?: string }).kind === 'dbg') {
-        const m = (msg as unknown as { msg?: string }).msg ?? ''
-        console.log('[dbg]', m)
-        BgPlayer.log('page ' + m) // 页面回执透传 logcat（release 排查用）
+      } else if (msg.kind === 'dbg' && __DEV__) {
+        // 页面诊断回执只在开发构建输出
+        console.log('[dbg]', msg.msg)
+        BgPlayer.log('page ' + msg.msg)
       }
     },
-    [handleExtract, requestLiveCaptions]
+    [handleExtract, requestLiveCaptions, setCues, updateActive]
   )
 
-  /** 登录 UA 切换：进入 Google 登录域用安卓 Chrome UA，回到 YouTube 恢复桌面 UA */
+  /**
+   * 顶层导航：只允许 https 的 YouTube / Google（含登录）；其他链接交给外部浏览器。
+   * 登录 UA 切换：进入 Google 登录域用安卓 Chrome UA，回到 YouTube 恢复桌面 UA。
+   */
   const [ua, setUa] = useState(DESKTOP_UA)
   const onShouldStart = useCallback(
-    (req: { url: string }): boolean => {
-      const isGoogleAuth = req.url.startsWith('https://accounts.google.com')
+    (req: ShouldStartLoadRequest): boolean => {
+      // iOS 会对子 frame 也回调；只管顶层导航（Android 对 http(s) 子 frame 不回调）
+      if (req.isTopFrame === false) return true
+      const decision = navigationDecision(req.url)
+      if (decision === 'external') {
+        void Linking.openURL(req.url).catch(() => {})
+        return false
+      }
+      if (decision === 'block') return false
+      const isGoogleAuth = isGoogleAuthUrl(req.url)
       if (isGoogleAuth && ua !== GOOGLE_UA) {
         setUa(GOOGLE_UA)
         setUrl(req.url)
         return false
       }
-      if (!isGoogleAuth && ua === GOOGLE_UA && new URL(req.url).hostname.endsWith('youtube.com')) {
+      if (!isGoogleAuth && ua === GOOGLE_UA && isYouTubeUrl(req.url)) {
         // Google 登录完成回到 YouTube 时同步受控 source；否则切换 UA 可能重新加载旧的
         // accounts.google.com 地址，表现为验证完成后又跳回登录页。
         setUrl(req.url)
@@ -413,8 +467,23 @@ export default function BrowseScreen({ vocab, onVocabChanged, openVideoId, onVid
       }
       return true
     },
-    [ua]
+    [ua, setUrl]
   )
+
+  // 字幕区回调保持稳定引用：字幕行 memo 化后不会因父组件渲染而全部重绘
+  const onCaptionWord = useCallback((word: string, sentence: string): void => {
+    wvRef.current?.injectJavaScript(PAUSE_SCRIPT) // 点词暂停，关弹窗恢复
+    setSel({ word, sentence, time: timeRef.current })
+  }, [])
+  const onCaptionSeek = useCallback((t: number): void => {
+    wvRef.current?.injectJavaScript(seekScript(t))
+  }, [])
+  const onInlineOpen = useCallback((): void => {
+    wvRef.current?.injectJavaScript(PAUSE_SCRIPT) // 当前句卡内点词：暂停视频
+  }, [])
+  const onInlineClose = useCallback((): void => {
+    wvRef.current?.injectJavaScript(PLAY_SCRIPT) // 手动关闭内嵌卡：恢复播放
+  }, [])
 
   const savedItem = sel
     ? (vocab.find((v) => lemmatize(v.text) === lemmatize(sel.word)) ?? null)
@@ -434,6 +503,7 @@ export default function BrowseScreen({ vocab, onVocabChanged, openVideoId, onVid
           ref={wvRef}
           source={{ uri: url }}
           userAgent={ua}
+          originWhitelist={['https://*']}
           thirdPartyCookiesEnabled
           onShouldStartLoadWithRequest={onShouldStart}
           injectedJavaScriptBeforeContentLoaded={VISIBILITY_SPOOF}
@@ -519,20 +589,18 @@ export default function BrowseScreen({ vocab, onVocabChanged, openVideoId, onVid
         <CaptionList
           cues={cues}
           zhLines={zhLines}
-          time={time}
+          activeIdx={activeIdx}
+          getTime={getTime}
           knownLemmas={knownLemmas}
-          onWord={(word, sentence) => {
-            wvRef.current?.injectJavaScript(PAUSE_SCRIPT) // 点词暂停，关弹窗恢复
-            setSel({ word, sentence })
-          }}
-          onSeek={(t) => wvRef.current?.injectJavaScript(seekScript(t))}
+          onWord={onCaptionWord}
+          onSeek={onCaptionSeek}
           showZh={showZh}
           vocab={vocab}
           onVocabChanged={onVocabChanged}
           videoId={videoId}
           videoTitle={videoTitle}
-          onInlineOpen={() => wvRef.current?.injectJavaScript(PAUSE_SCRIPT)} // 当前句卡内点词：暂停视频
-          onInlineClose={() => wvRef.current?.injectJavaScript(PLAY_SCRIPT)} // 手动关闭内嵌卡：恢复播放
+          onInlineOpen={onInlineOpen}
+          onInlineClose={onInlineClose}
         />
       </View>
       <TranslateSheet
@@ -540,7 +608,7 @@ export default function BrowseScreen({ vocab, onVocabChanged, openVideoId, onVid
         sentence={sel?.sentence ?? ''}
         videoId={videoId}
         videoTitle={videoTitle}
-        time={time}
+        time={sel?.time ?? 0}
         savedItem={savedItem}
         onClose={() => {
           setSel(null)

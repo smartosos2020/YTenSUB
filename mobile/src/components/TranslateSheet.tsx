@@ -3,7 +3,7 @@ import { Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'reac
 import * as Speech from 'expo-speech'
 import { lemmatize } from '../lib/lemma'
 import { translate, TranslateResult } from '../lib/translate'
-import { VocabItem, vocabAdd, vocabRemove } from '../lib/storage'
+import { storageErrorMessage, VocabItem, vocabAdd, vocabRemove } from '../lib/storage'
 import { ThemeColors, useTheme } from '../lib/theme'
 import { VolumeIcon } from './icons'
 
@@ -36,11 +36,14 @@ export default function TranslateSheet({
   const styles = useMemo(() => makeStyles(colors, dark), [colors, dark])
   const [result, setResult] = useState<TranslateResult | null | 'loading'>('loading')
   const [done, setDone] = useState('')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     if (!word) return
     setResult('loading')
     setDone('')
+    setError('')
     let alive = true
     void translate(word).then((r) => alive && setResult(r))
     return () => {
@@ -52,26 +55,43 @@ export default function TranslateSheet({
     if (word) Speech.speak(word, { language: 'en-US' })
   }
 
+  /** 写入成功才显示“已收藏/已删除”；失败把原因告诉用户 */
   const save = async (): Promise<void> => {
-    if (!word || !result || result === 'loading') return
-    await vocabAdd({
-      text: lemmatize(word),
-      translation: result.translation,
-      phonetic: result.phonetic,
-      videoId,
-      videoTitle,
-      timestamp: Math.floor(time),
-      sentence
-    }).catch(() => {})
-    setDone('已收藏')
-    onVocabChanged()
+    if (!word || !result || result === 'loading' || saving) return
+    setSaving(true)
+    setError('')
+    try {
+      await vocabAdd({
+        text: lemmatize(word),
+        translation: result.translation,
+        phonetic: result.phonetic,
+        videoId,
+        videoTitle,
+        timestamp: Math.floor(time),
+        sentence
+      })
+      setDone('已收藏')
+      onVocabChanged()
+    } catch (e) {
+      setError(storageErrorMessage(e, '收藏'))
+    } finally {
+      setSaving(false)
+    }
   }
 
   const remove = async (): Promise<void> => {
-    if (!savedItem) return
-    await vocabRemove(savedItem.id).catch(() => {})
-    setDone('已删除')
-    onVocabChanged()
+    if (!savedItem || saving) return
+    setSaving(true)
+    setError('')
+    try {
+      await vocabRemove(savedItem.id)
+      setDone('已删除')
+      onVocabChanged()
+    } catch (e) {
+      setError(storageErrorMessage(e, '删除'))
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -103,16 +123,18 @@ export default function TranslateSheet({
           ) : (
             <Text style={styles.loading}>未查到释义</Text>
           )}
+          {error ? <Text style={styles.error}>{error}</Text> : null}
           <View style={styles.actions}>
             {done ? (
               <Text style={styles.done}>{done}</Text>
             ) : savedItem ? (
-              <TouchableOpacity style={[styles.btn, styles.btnDanger]} onPress={() => void remove()}>
+              <TouchableOpacity style={[styles.btn, styles.btnDanger, saving && styles.btnDisabled]} disabled={saving} onPress={() => void remove()}>
                 <Text style={styles.btnText}>删除生词</Text>
               </TouchableOpacity>
             ) : (
               <TouchableOpacity
-                style={[styles.btn, result === 'loading' || !result ? styles.btnDisabled : null]}
+                style={[styles.btn, result === 'loading' || !result || saving ? styles.btnDisabled : null]}
+                disabled={saving}
                 onPress={() => void save()}
               >
                 <Text style={styles.btnText}>收藏生词</Text>
@@ -159,5 +181,6 @@ const makeStyles = (c: ThemeColors, dark: boolean) =>
   btnGhost: { backgroundColor: 'transparent' },
   btnDisabled: { opacity: 0.4 },
   btnText: { color: c.text, fontSize: 15 },
-  done: { color: '#3ecf8e', fontSize: 15, flex: 1, textAlign: 'center', alignSelf: 'center' }
+  done: { color: '#3ecf8e', fontSize: 15, flex: 1, textAlign: 'center', alignSelf: 'center' },
+  error: { color: '#ff6b6b', fontSize: 13, lineHeight: 19, marginTop: 10 }
 })

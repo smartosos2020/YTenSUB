@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { FlatList, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
-import { FavoriteItem, favList } from '../lib/storage'
+import { FavoriteItem, favList, storageErrorMessage } from '../lib/storage'
 import { ThemeColors, useTheme } from '../lib/theme'
 
 interface Props {
@@ -13,9 +13,12 @@ export default function FavoritesScreen({ onOpenVideo }: Props): React.JSX.Eleme
   const { colors } = useTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const [items, setItems] = useState<FavoriteItem[]>([])
+  const [error, setError] = useState('')
 
   useEffect(() => {
-    void favList().then(setItems)
+    favList()
+      .then(setItems)
+      .catch((e) => setError(storageErrorMessage(e, '读取收藏')))
   }, [])
 
   return (
@@ -28,7 +31,7 @@ export default function FavoritesScreen({ onOpenVideo }: Props): React.JSX.Eleme
         numColumns={2}
         columnWrapperStyle={styles.row}
         ListEmptyComponent={
-          <Text style={styles.empty}>还没有收藏，浏览视频时点右下角星标</Text>
+          <Text style={styles.empty}>{error || '还没有收藏，浏览视频时点右下角星标'}</Text>
         }
         renderItem={({ item }) => (
           <TouchableOpacity

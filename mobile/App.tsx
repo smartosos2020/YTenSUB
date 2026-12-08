@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react'
-import { ErrorUtils, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { Alert, ErrorUtils, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { StatusBar } from 'expo-status-bar'
 import { BgPlayer } from './modules/bg-player'
@@ -23,14 +23,14 @@ try {
 } catch {
   /* ErrorUtils 不可用的环境直接跳过 */
 }
-import BrowseScreen from './src/screens/BrowseScreen'
+import BrowseScreen, { OpenVideoRequest } from './src/screens/BrowseScreen'
 import CuratedScreen from './src/screens/CuratedScreen'
 import VocabScreen from './src/screens/VocabScreen'
 import ReviewScreen from './src/screens/ReviewScreen'
 import ShadowingScreen from './src/screens/ShadowingScreen'
 import FavoritesScreen from './src/screens/FavoritesScreen'
 import MyScreen from './src/screens/MyScreen'
-import { VocabItem, vocabList } from './src/lib/storage'
+import { storageErrorMessage, VocabItem, vocabList } from './src/lib/storage'
 import { primeAuth } from './src/lib/auth'
 import { ThemeProvider, useTheme } from './src/lib/theme'
 import BottomDock, { DockTab } from './src/components/BottomDock'
@@ -41,14 +41,30 @@ function Main(): React.JSX.Element {
   const [tab, setTab] = useState<Tab>('browse')
   const [hasVisitedCurated, setHasVisitedCurated] = useState(false)
   const [vocab, setVocab] = useState<VocabItem[]>([])
-  // 精选页点卡片 → 带视频切到浏览页
-  const [pendingVideo, setPendingVideo] = useState<string | null>(null)
+  // 精选/收藏页点卡片 → 带视频切到浏览页；nonce 保证重复打开同一视频也会导航
+  const [pendingVideo, setPendingVideo] = useState<OpenVideoRequest | null>(null)
+  const openNonce = useRef(0)
   const insets = useSafeAreaInsets()
   const { colors } = useTheme()
+  const vocabErrorShown = useRef(false)
 
   const reloadVocab = useCallback((): void => {
-    void vocabList().then(setVocab)
+    vocabList()
+      .then(setVocab)
+      .catch((e) => {
+        // 读取失败：保留界面上已有的列表（不当成空），每次启动只提示一次
+        if (vocabErrorShown.current) return
+        vocabErrorShown.current = true
+        Alert.alert('生词本读取失败', storageErrorMessage(e, '读取生词本'))
+      })
   }, [])
+
+  const openVideo = useCallback((videoId: string): void => {
+    openNonce.current += 1
+    setPendingVideo({ videoId, nonce: openNonce.current })
+    setTab('browse')
+  }, [])
+  const onVideoHandled = useCallback((): void => setPendingVideo(null), [])
 
   useEffect(() => {
     reloadVocab()
@@ -66,18 +82,15 @@ function Main(): React.JSX.Element {
         <BrowseScreen
           vocab={vocab}
           onVocabChanged={reloadVocab}
-          openVideoId={pendingVideo}
-          onVideoHandled={() => setPendingVideo(null)}
+          openRequest={pendingVideo}
+          onVideoHandled={onVideoHandled}
         />
       </View>
       {hasVisitedCurated && (
         <View style={{ flex: 1, display: tab === 'curated' ? 'flex' : 'none' }}>
           <CuratedScreen
             isActive={tab === 'curated'}
-            onOpenVideo={(id) => {
-              setPendingVideo(id)
-              setTab('browse')
-            }}
+            onOpenVideo={openVideo}
             onGoMy={() => setTab('my')}
           />
         </View>
@@ -99,12 +112,7 @@ function Main(): React.JSX.Element {
       )}
       {tab === 'fav' && (
         <View style={{ flex: 1 }}>
-          <FavoritesScreen
-            onOpenVideo={(id) => {
-              setPendingVideo(id)
-              setTab('browse')
-            }}
-          />
+          <FavoritesScreen onOpenVideo={openVideo} />
         </View>
       )}
       {tab === 'my' && (

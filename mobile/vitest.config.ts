@@ -9,7 +9,9 @@ export default defineConfig({
       '@react-native-async-storage/async-storage': resolve(
         __dirname,
         'tests/mocks/async-storage.ts'
-      )
+      ),
+      // expo-file-system 依赖原生模块：测试用内存文件系统（tests/mocks/file-system.ts）
+      'expo-file-system/legacy': resolve(__dirname, 'tests/mocks/file-system.ts')
     }
   },
   test: {
