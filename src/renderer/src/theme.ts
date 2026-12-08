@@ -1,4 +1,5 @@
 import { Theme } from '../../shared/types'
+import { palette, paletteCssVars } from '../../shared/design-tokens'
 
 /** 'system' 主题解析为实际明暗 */
 export function resolveTheme(theme: Theme): 'night' | 'day' {
@@ -62,4 +63,9 @@ export function applyTheme(theme: Theme, accent?: string): void {
   el.style.setProperty('--accent-soft', set.soft)
   el.style.setProperty('--accent-strong', set.strong)
   el.style.setProperty('--glow', set.glow)
+  // 新设计变量（--yt-*，Tailwind @theme inline 读取）；未知强调色由 palette 回落到蓝色
+  for (const [name, value] of Object.entries(paletteCssVars(palette(resolved, accent ?? 'blue')))) {
+    el.style.setProperty(name, value)
+  }
+  el.style.colorScheme = resolved === 'night' ? 'dark' : 'light'
 }

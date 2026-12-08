@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import {
   ACCENT_KEYS,
@@ -8,6 +9,7 @@ import {
   palette,
   paletteCssVars
 } from '../src/shared/design-tokens'
+import { applyTheme } from '../src/renderer/src/theme'
 
 describe('design tokens', () => {
   it('resolves accent by scheme with blue fallback', () => {
@@ -40,5 +42,12 @@ describe('design tokens', () => {
     expect(ACCENT_LABELS.orange).toBe('橙色')
     expect(accentSwatch('purple')).toBe('#bf5af2')
     expect(LEVEL_COLORS.C2).toBe('#bf5af2')
+  })
+
+  it('applyTheme writes palette variables and color-scheme to <html>', () => {
+    applyTheme('night', 'blue')
+    const style = document.documentElement.style
+    expect(style.getPropertyValue('--yt-accent')).toBe('#0a84ff')
+    expect(style.colorScheme).toBe('dark')
   })
 })

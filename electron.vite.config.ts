@@ -1,5 +1,6 @@
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
 import { resolve } from 'node:path'
 import { loadClientConfig } from './scripts/client-config.mjs'
 
@@ -27,7 +28,10 @@ export default defineConfig(({ mode }) => {
     },
     renderer: {
       define,
-      plugins: [react(), {
+      resolve: {
+        alias: { '@renderer': resolve(__dirname, 'src/renderer/src') }
+      },
+      plugins: [react(), tailwindcss(), {
         name: 'client-api-csp',
         transformIndexHtml(html, ctx) {
           let out = html.replace('__YTENSUB_API_ORIGIN__', new URL(apiUrl).origin)

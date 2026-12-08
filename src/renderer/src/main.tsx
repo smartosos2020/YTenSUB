@@ -1,12 +1,12 @@
 import React, { useEffect, useState, type JSX } from 'react'
 import ReactDOM from 'react-dom/client'
 import { createTheme, MantineProvider } from '@mantine/core'
-import '@mantine/core/styles.css'
 import App from './App'
 import { api, SETTINGS_CHANGED_EVENT } from './api'
 import { resolveTheme } from './theme'
 import { loadLemmatizer } from './lemma'
-import './styles.css'
+// 样式总入口：Tailwind、Inter、Mantine（mantine 层）、旧样式表（legacy 层）
+import './styles/index.css'
 
 // Mantine 主题：主色用应用 accent 绿（夜间荧光绿），字体跟随界面等宽
 const mantineTheme = createTheme({

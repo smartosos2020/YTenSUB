@@ -1,0 +1,92 @@
+/* ============================================================
+   渲染进程样式入口
+   层次由低到高：theme < base < mantine < legacy < components < utilities。
+   - 不引入 tailwindcss/preflight.css：旧页面依赖浏览器默认样式，全局重置会让它们走样。
+   - Mantine 与旧样式表放进较低的层，新组件的 Tailwind 工具类总能覆盖它们。
+   ============================================================ */
+@layer theme, base, mantine, legacy, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "tw-animate-css";
+@import "@fontsource-variable/inter";
+@import "@mantine/core/styles.layer.css";
+@import "../styles.css" layer(legacy);
+
+/* 深色变体跟随应用主题（applyTheme 写的 <html data-theme>），而不是系统偏好 */
+@custom-variant dark (&:where([data-theme='night'], [data-theme='night'] *));
+
+/* 颜色：读取 applyTheme 写到 <html> 的 --yt-* 变量（来自 src/shared/design-tokens.ts） */
+@theme inline {
+  /* 应用色。品牌强调色叫 brand：shadcn 的 accent 语义是悬停底色 */
+  --color-app: var(--yt-bg);
+  --color-panel: var(--yt-panel);
+  --color-elev: var(--yt-elev);
+  --color-glass: var(--yt-glass);
+  --color-line: var(--yt-line);
+  --color-line-2: var(--yt-line-2);
+  --color-fg: var(--yt-fg);
+  --color-fg-2: var(--yt-fg-2);
+  --color-fg-3: var(--yt-fg-3);
+  --color-brand: var(--yt-accent);
+  --color-brand-soft: var(--yt-accent-soft);
+  --color-brand-text: var(--yt-accent-text);
+  --color-gloss: var(--yt-gloss);
+  --color-ok: var(--yt-ok);
+  --color-ok-soft: var(--yt-ok-soft);
+  --color-danger: var(--yt-danger);
+  --color-danger-soft: var(--yt-danger-soft);
+  --color-hover: var(--yt-hover);
+  --color-hover-2: var(--yt-hover-2);
+
+  /* shadcn/ui 约定名 */
+  --color-background: var(--yt-panel);
+  --color-foreground: var(--yt-fg);
+  --color-primary: var(--yt-accent);
+  --color-primary-foreground: #fff;
+  --color-secondary: var(--yt-hover-2);
+  --color-secondary-foreground: var(--yt-fg);
+  --color-muted: var(--yt-hover);
+  --color-muted-foreground: var(--yt-fg-2);
+  --color-accent: var(--yt-hover-2);
+  --color-accent-foreground: var(--yt-fg);
+  --color-popover: var(--yt-elev);
+  --color-popover-foreground: var(--yt-fg);
+  --color-card: var(--yt-elev);
+  --color-card-foreground: var(--yt-fg);
+  --color-destructive: var(--yt-danger);
+  --color-border: var(--yt-line);
+  --color-input: var(--yt-line-2);
+  --color-ring: var(--yt-accent);
+}
+
+/* 字体与圆角（数值同 design-tokens.ts 的 RADIUS） */
+@theme {
+  --font-sans: 'Inter Variable', 'Segoe UI Variable Text', 'Microsoft YaHei UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, 'Microsoft YaHei UI', ui-monospace, monospace;
+  --radius-xs: 6px;
+  --radius-sm: 9px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+}
+
+/* 新界面的最小重置（代替 preflight，只作用于新外壳 .ui-v2 与 shadcn 组件 [data-slot]，旧页面不受影响）。
+   零特异性，任何工具类都能覆盖。 */
+@layer base {
+  :where(.ui-v2, .ui-v2 *, [data-slot], [data-slot] *) {
+    margin: 0;
+    padding: 0;
+    border: 0 solid var(--yt-line);
+    outline-color: color-mix(in oklab, var(--yt-accent) 50%, transparent);
+  }
+  :where(.ui-v2 *, [data-slot], [data-slot] *):where(button, input, select, textarea) {
+    font: inherit;
+    color: inherit;
+    background-color: transparent;
+    border-radius: 0;
+  }
+  /* 新界面的最外层（含挂到 body 下的浮层）用 Inter；内部元素继承，可用 font-mono 等工具类覆盖 */
+  :where(.ui-v2, [data-slot]):not(:where(.ui-v2 *, [data-slot] *)) {
+    font-family: var(--font-sans);
+  }
+}
