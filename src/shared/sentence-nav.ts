@@ -114,6 +114,9 @@ export function createSentenceController(port: PlayerPort): SentenceController {
   let looping = false
   let time = 0
   let pendingReset = false
+  // 控制器自己发起 seek 后，播放器可能还会报几个旧时间的 tick；等到落点附近的 tick 再恢复循环逻辑
+  let pendingSeek: number | null = null
+  let staleTicks = 0
   let state: ControllerState = {
     looping: false,
     rate: 1,
@@ -152,6 +155,8 @@ export function createSentenceController(port: PlayerPort): SentenceController {
     if (j === null) return
     if (looping) loopIdx = j
     time = cues[j].start
+    pendingSeek = time
+    staleTicks = 0
     port.seek(time)
     commit({ progress: progress() })
   }
@@ -167,10 +172,20 @@ export function createSentenceController(port: PlayerPort): SentenceController {
     setCues(next) {
       cues = next
       loopIdx = -1
+      pendingSeek = null
       commit({ progress: progress() })
     },
     onTick(t) {
-      time = t.time
+      let stale = false
+      if (pendingSeek !== null) {
+        if (Math.abs(t.time - pendingSeek) <= 1.5) {
+          pendingSeek = null
+        } else {
+          stale = true
+          if (++staleTicks >= 3) pendingSeek = null
+        }
+      }
+      if (!stale) time = t.time
       const patch: Partial<ControllerState> = {}
       if (t.rate !== undefined) {
         if (pendingReset) {
@@ -182,6 +197,10 @@ export function createSentenceController(port: PlayerPort): SentenceController {
         }
       }
       if (t.paused !== undefined) patch.playing = !t.paused
+      if (stale) {
+        commit(patch)
+        return
+      }
       if (looping) {
         const r = loopStep(cues, loopIdx, time)
         loopIdx = r.loopIdx
@@ -199,7 +218,11 @@ export function createSentenceController(port: PlayerPort): SentenceController {
     next: () => step(1),
     seekTo(t) {
       if (looping) loopIdx = anchorCue(cues, t)
+      time = t
+      pendingSeek = t
+      staleTicks = 0
       port.seek(t)
+      commit({ progress: progress() })
     },
     togglePlay() {
       port.togglePlay()
@@ -213,6 +236,7 @@ export function createSentenceController(port: PlayerPort): SentenceController {
       looping = false
       loopIdx = -1
       pendingReset = true
+      pendingSeek = null
       time = 0
       commit({ looping: false, progress: progress() })
     }
