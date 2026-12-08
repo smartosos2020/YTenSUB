@@ -779,56 +779,6 @@ select:where(:not(.ui-v2 *, [data-slot], [data-slot] *)):focus {
   min-width: 0;
 }
 
-/* ---------- 视频字幕浮层（叠加在视频上，始终保持深色） ---------- */
-.caption-overlay {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 72px;
-  display: flex;
-  justify-content: center;
-  pointer-events: none;
-  z-index: 20;
-}
-
-/* 英中两行紧贴堆叠：宽度由英文行决定，中文行紧随其下。
-   注意：字号由 CaptionOverlay 内联样式（设置项）控制，这里不写 font-size */
-.caption-stack {
-  max-width: 80%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.caption-line {
-  pointer-events: auto;
-  max-width: 100%;
-  background: rgba(3, 8, 5, 0.85);
-  border: 1px solid rgba(0, 255, 159, 0.3);
-  color: #eafff5;
-  line-height: 1.6;
-  padding: 4px 14px;
-  border-radius: 8px;
-  text-align: center;
-  user-select: text;
-  cursor: move;
-  text-shadow: 0 0 6px rgba(0, 255, 159, 0.25);
-}
-
-/* 中文字幕行：紧贴英文行下方，略暗 */
-.caption-zh {
-  margin-top: 2px;
-  color: #b9e8cf;
-}
-
-.caption-line .word {
-  cursor: pointer;
-}
-
-.caption-line .word:hover {
-  background: rgba(0, 255, 159, 0.35);
-}
-
 /* ---------- 应用级全屏 ---------- */
 body.el-app-fs .titlebar,
 body.el-app-fs [data-app-chrome],
@@ -1127,25 +1077,6 @@ body.side-resizing .side-panel {
   font-size: 13px;
   line-height: 1.5;
   opacity: 0.85;
-}
-
-.word {
-  border-radius: 8px;
-  padding: 0 1px;
-}
-
-.word.known {
-  color: var(--accent);
-}
-
-.word.known:not(:hover) .word-gloss {
-  color: var(--known);
-}
-
-.word:hover {
-  background: var(--accent-strong);
-  outline: 1px solid var(--accent);
-  color: var(--accent);
 }
 
 /* ---------- Translate popup ---------- */
@@ -3041,11 +2972,6 @@ button.fb-menu-btn svg {
   flex-direction: column;
   align-items: center;
   gap: 12px;
-}
-
-/* 舞台里的真实字幕浮层：取消绝对定位，随舞台 flex 居中 */
-.settings-stage .caption-overlay {
-  position: static;
 }
 
 .stage-meta {

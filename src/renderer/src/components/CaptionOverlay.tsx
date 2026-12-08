@@ -1,6 +1,8 @@
 import { memo, useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { Cue, findActiveCueIndex } from '../../../shared/captions'
-import { CaptionTexture } from '../../../shared/types'
+import { CaptionPosition, CaptionTexture } from '../../../shared/types'
+import { anchorStyle, clampCaptionPosition, positionFromDrag } from '../lib/caption-position'
+import { cn } from '../lib/utils'
 import { captionTextureStyle } from '../caption-style'
 import WordSpans from './WordSpans'
 import { WordSelection } from './SubtitlePanel'
@@ -39,6 +41,12 @@ interface Props {
   /** 悬停/离开字幕（取词时暂停播放防字幕跑走） */
   onCaptionEnter: () => void
   onCaptionLeave: () => void
+  /** 保存的浮层位置（底边中点的比例坐标）；null/缺省 = 默认位置 */
+  position?: CaptionPosition | null
+  /** 拖动结束写回位置；双击空白处复位时传 null */
+  onPositionChange?: (p: CaptionPosition | null) => void
+  /** 设置页预览：static 定位，不可拖动 */
+  inline?: boolean
 }
 
 /**
@@ -68,10 +76,18 @@ function CaptionOverlay({
   onWordSelect,
   onWordHover,
   onCaptionEnter,
-  onCaptionLeave
+  onCaptionLeave,
+  position = null,
+  onPositionChange,
+  inline = false
 }: Props): JSX.Element | null {
   const idx = activeIdx ?? findActiveCueIndex(cues, time)
-  const [offset, setOffset] = useState({ x: 0, y: 0 })
+  const [pos, setPos] = useState<CaptionPosition | null>(position)
+  const posRef = useRef(pos)
+  posRef.current = pos
+  const rootRef = useRef<HTMLDivElement>(null)
+  // 设置保存/重读后跟随外部值
+  useEffect(() => setPos(position), [position?.x, position?.y]) // eslint-disable-line react-hooks/exhaustive-deps
   const cleanupRef = useRef<(() => void) | null>(null)
   // 稳定引用：拖动浮层（每帧 setOffset）时 WordSpans 的 memo 不失效
   const handleWord = useCallback(
@@ -87,19 +103,35 @@ function CaptionOverlay({
   useEffect(() => endDrag, [])
 
   const onMouseDown = (e: React.MouseEvent): void => {
+    if (inline) return
     // 单词留给点击翻译，只有字幕条空白处可以拖动
     if ((e.target as HTMLElement).closest('.word')) return
+    const root = rootRef.current
+    const box = (root?.offsetParent as HTMLElement | null)?.getBoundingClientRect()
+    if (!root || !box || box.width <= 0 || box.height <= 0) return
     endDrag() // 防御：清掉可能残留的上一次拖拽
     const wv = document.querySelector<HTMLElement>('.webview')
     if (wv) wv.style.pointerEvents = 'none'
-    const base = { startX: e.clientX, startY: e.clientY, baseX: offset.x, baseY: offset.y }
-    const onMove = (ev: MouseEvent): void => {
-      setOffset({
-        x: base.baseX + ev.clientX - base.startX,
-        y: base.baseY + ev.clientY - base.startY
+    let start = posRef.current
+    if (!start) {
+      const r = root.getBoundingClientRect()
+      start = clampCaptionPosition({
+        x: (r.left + r.width / 2 - box.left) / box.width,
+        y: (r.bottom - box.top) / box.height
       })
     }
-    const onUp = (): void => endDrag()
+    const origin = { startX: e.clientX, startY: e.clientY, pos: start }
+    let moved = false
+    const onMove = (ev: MouseEvent): void => {
+      moved = true
+      setPos(
+        positionFromDrag(origin.pos, ev.clientX - origin.startX, ev.clientY - origin.startY, box)
+      )
+    }
+    const onUp = (): void => {
+      endDrag()
+      if (moved && posRef.current) onPositionChange?.(posRef.current)
+    }
     cleanupRef.current = () => {
       document.removeEventListener('mousemove', onMove)
       document.removeEventListener('mouseup', onUp)
@@ -112,11 +144,19 @@ function CaptionOverlay({
     e.preventDefault()
   }
 
+  /** 双击空白处复位到默认位置 */
+  const onDoubleClick = (e: React.MouseEvent): void => {
+    if (inline || (e.target as HTMLElement).closest('.word')) return
+    setPos(null)
+    onPositionChange?.(null)
+  }
+
   /** 悬停单词时摘掉拖动提示（否则原生 tooltip 会遮挡翻译弹窗），空白处才显示 */
   const toggleDragTip = (e: React.MouseEvent): void => {
     const el = e.currentTarget as HTMLElement
     const onWord = !!(e.target as HTMLElement).closest('.word')
     const has = el.hasAttribute('title')
+    if (inline) return
     if (onWord && has) el.removeAttribute('title')
     else if (!onWord && !has) el.setAttribute('title', '按住空白处可拖动')
   }
@@ -128,24 +168,39 @@ function CaptionOverlay({
     ...captionTextureStyle(texture, opacity),
     ...(shadow ? {} : { textShadow: 'none' })
   }
+  const anchored = !inline ? anchorStyle(pos) : undefined
+  const dragProps = inline
+    ? {}
+    : {
+        onMouseDown,
+        onDoubleClick,
+        onMouseOver: toggleDragTip,
+        title: '按住空白处可拖动'
+      }
+  const lineCls =
+    'pointer-events-auto max-w-full select-text rounded-lg px-3.5 py-1 text-center leading-[1.6] text-white [text-shadow:0_1px_3px_rgba(0,0,0,.6)]'
   return (
     <div
-      className="caption-overlay"
-      style={{ transform: `translate(${offset.x}px, ${offset.y}px)` }}
+      ref={rootRef}
+      className={cn(
+        'ui-v2 flex justify-center font-mono',
+        inline
+          ? 'static'
+          : 'pointer-events-none absolute inset-x-0 bottom-[72px] z-20'
+      )}
+      style={anchored ? { ...anchored, width: '80%' } : undefined}
     >
       {/* 悬停事件挂在 stack 上：英中两行之间移动不会触发 leave/enter 抖动 */}
       <div
-        className="caption-stack"
+        className="caption-stack flex max-w-[80%] flex-col items-center"
         style={fontFamily ? { fontFamily } : undefined}
         onMouseEnter={onCaptionEnter}
         onMouseLeave={onCaptionLeave}
       >
         <div
-          className="caption-line"
+          className={cn('caption-line', lineCls, !inline && 'cursor-move')}
           style={{ ...lineStyle, fontSize, fontWeight: weight === 400 ? undefined : weight }}
-          onMouseDown={onMouseDown}
-          onMouseOver={toggleDragTip}
-          title="按住空白处可拖动"
+          {...dragProps}
         >
           <WordSpans
             text={cue.text}
@@ -158,11 +213,9 @@ function CaptionOverlay({
         </div>
         {zhText && (
           <div
-            className="caption-line caption-zh"
+            className={cn('caption-line', lineCls, 'mt-0.5 text-white/[.78]', !inline && 'cursor-move')}
             style={{ ...lineStyle, fontSize: zhSize }}
-            onMouseDown={onMouseDown}
-            onMouseOver={toggleDragTip}
-            title="按住空白处可拖动"
+            {...dragProps}
           >
             {zhText}
           </div>

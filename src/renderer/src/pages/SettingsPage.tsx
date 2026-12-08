@@ -1066,6 +1066,7 @@ export default function SettingsPage(): JSX.Element {
                 onWordSelect={setSelection}
                 onCaptionEnter={noop}
                 onCaptionLeave={noop}
+                inline
               />
             </div>
             <div className="stage-meta">

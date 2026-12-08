@@ -1,6 +1,7 @@
 import { lemmatize, onLemmatizerReady, useLemmaVersion } from '../lemma'
 import { cleanWord } from '../../../shared/lemma'
 import { memo, useEffect, useRef, type JSX } from 'react'
+import { cn } from '../lib/utils'
 
 interface Token {
   /** 原始片段（含首尾标点或空白） */
@@ -68,7 +69,10 @@ function WordSpans({ text, sentence, knownWords, savedTranslations, onWord, onWo
         return (
           <span
             key={i}
-            className={known ? 'word known' : 'word'}
+            className={cn(
+              'word cursor-pointer rounded-sm px-px hover:bg-brand-soft',
+              known && 'known underline decoration-brand decoration-dashed underline-offset-4'
+            )}
             onClick={(e) => {
               e.stopPropagation()
               cancelHover()
@@ -90,7 +94,7 @@ function WordSpans({ text, sentence, knownWords, savedTranslations, onWord, onWo
             onMouseLeave={onWordHover ? cancelHover : undefined}
           >
             {part.slice(0, wordEnd)}
-            {translation && <span className="word-gloss">[{translation}]</span>}
+            {translation && <span className="word-gloss text-[0.8em] text-gloss">[{translation}]</span>}
             {part.slice(wordEnd)}
           </span>
         )

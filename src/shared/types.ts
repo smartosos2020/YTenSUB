@@ -144,6 +144,12 @@ export interface LlmSettings {
   model: string
 }
 
+/** 字幕浮层底边中点相对视频容器的比例坐标 */
+export interface CaptionPosition {
+  x: number
+  y: number
+}
+
 export interface Settings {
   /** 翻译链：数组顺序即优先级，依次回退 */
   enabledTranslators: TranslateSource[]
@@ -170,6 +176,8 @@ export interface Settings {
   captionShadow: boolean
   /** 字幕浮层质感：纯色 / 毛玻璃 / 无边框 */
   captionTexture: CaptionTexture
+  /** 字幕浮层被拖动后的位置；null = 默认位置（水平居中、进度条上方） */
+  captionPosition: CaptionPosition | null
   /** 取词弹窗打开时自动朗读发音 */
   autoSpeakOnLookup: boolean
   /** 查词成功后自动加入生词本 */
@@ -228,6 +236,7 @@ export const DEFAULT_SETTINGS: Settings = {
   captionWeight: 400,
   captionShadow: true,
   captionTexture: 'solid',
+  captionPosition: null,
   autoSpeakOnLookup: false,
   autoCollectWord: false,
   hoverTranslate: false,

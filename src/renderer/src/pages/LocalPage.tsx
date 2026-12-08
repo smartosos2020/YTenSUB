@@ -18,12 +18,13 @@ import {
 } from '../../../shared/captions'
 import type { LocalVideoFile, OnlineSubtitleCandidate } from '../../../shared/local-media'
 import { formatSubtitleSearchQuery } from '../../../shared/local-media'
-import type { CaptionTexture, VocabItem } from '../../../shared/types'
+import type { CaptionPosition, CaptionTexture, VocabItem } from '../../../shared/types'
 import { api, SETTINGS_CHANGED_EVENT, VOCAB_CHANGED_EVENT } from '../api'
 import { captionFontCss } from '../caption-fonts'
 import { findSavedByLemma, lemmatize, toKnownLemmas, useLemmaVersion } from '../lemma'
 import { mapsEqual, setsEqual, useStableByContent } from '../lib/stable'
 import CaptionOverlay from '../components/CaptionOverlay'
+import { normalizeCaptionPosition } from '../lib/caption-position'
 import SubtitlePanel, { WordSelection } from '../components/SubtitlePanel'
 import TranslatePopup from '../components/TranslatePopup'
 import LocalPlaylist from '../components/LocalPlaylist'
@@ -105,6 +106,11 @@ export default function LocalPage({ isActive = true, openRequest }: {
   const [captionWeight, setCaptionWeight] = useState(400)
   const [captionShadow, setCaptionShadow] = useState(true)
   const [captionTexture, setCaptionTexture] = useState<CaptionTexture>('solid')
+  const [captionPosition, setCaptionPosition] = useState<CaptionPosition | null>(null)
+  const saveCaptionPosition = useCallback((p: CaptionPosition | null): void => {
+    setCaptionPosition(p)
+    void api.settingsSet({ captionPosition: p })
+  }, [])
   const [localVolume, setLocalVolume] = useState(1)
   const [localMuted, setLocalMuted] = useState(false)
   const [playbackRequested, setPlaybackRequested] = useState(false)
@@ -152,6 +158,7 @@ export default function LocalPage({ isActive = true, openRequest }: {
         setCaptionWeight(settings.captionWeight ?? 400)
         setCaptionShadow(settings.captionShadow ?? true)
         setCaptionTexture(settings.captionTexture ?? 'solid')
+        setCaptionPosition(normalizeCaptionPosition(settings.captionPosition))
       })
     }
     const loadVocab = (): void => {
@@ -632,6 +639,8 @@ export default function LocalPage({ isActive = true, openRequest }: {
                 onWordHover={hoverTranslate ? hoverWord : undefined}
                 onCaptionEnter={onCaptionEnter}
                 onCaptionLeave={onCaptionLeave}
+                position={captionPosition}
+                onPositionChange={saveCaptionPosition}
               />
             )}
             {media && playbackRequested && (

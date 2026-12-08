@@ -2,7 +2,7 @@ import { CaptionTexture } from '../../shared/types'
 
 /**
  * 字幕浮层质感对应的内联样式（CaptionOverlay 与设置页预览舞台共用）。
- * solid 走 CSS 类提供的绿色细边框；glass 为毛玻璃；none 纯文字加强阴影。
+ * solid 为强调色细边框；glass 为毛玻璃；none 纯文字加强阴影。
  */
 export function captionTextureStyle(
   texture: CaptionTexture,
@@ -24,5 +24,8 @@ export function captionTextureStyle(
       textShadow: '0 1px 4px rgba(0,0,0,0.9), 0 0 8px rgba(0,0,0,0.6)'
     }
   }
-  return { background: `rgba(0, 0, 0, ${opacity})` }
+  return {
+    background: `rgba(0, 0, 0, ${opacity})`,
+    border: '1px solid color-mix(in srgb, var(--yt-accent) 30%, transparent)'
+  }
 }

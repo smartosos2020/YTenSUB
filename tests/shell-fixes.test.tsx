@@ -37,6 +37,28 @@ describe('stale activeIdx after cues are cleared', () => {
   }
 })
 
+describe('CaptionOverlay position', () => {
+  const base = { opacity: 1, fontSize: 20, zhSize: 16, fontFamily: '', weight: 400, shadow: true,
+    texture: 'solid' as const, showZh: false, zhLines: null, knownWords: new Set<string>(),
+    onWordSelect: noop, onCaptionEnter: noop, onCaptionLeave: noop }
+  it('double-click on empty space resets the position, on a word it does not', () => {
+    const onPositionChange = vi.fn()
+    const { container } = render(
+      <CaptionOverlay {...base} cues={cues} activeIdx={0} onPositionChange={onPositionChange} />
+    )
+    fireEvent.doubleClick(container.querySelector('.word')!)
+    expect(onPositionChange).not.toHaveBeenCalled()
+    fireEvent.doubleClick(container.querySelector('.caption-line')!)
+    expect(onPositionChange).toHaveBeenCalledWith(null)
+  })
+  it('anchors the root at the saved position', () => {
+    const { container } = render(
+      <CaptionOverlay {...base} cues={cues} activeIdx={0} position={{ x: 0.25, y: 0.5 }} />
+    )
+    expect((container.firstChild as HTMLElement).style.left).toBe('25%')
+  })
+})
+
 describe('NavRail link classes', () => {
   it('settings link has a static class string with aria-current variants', () => {
     const { getByLabelText } = render(

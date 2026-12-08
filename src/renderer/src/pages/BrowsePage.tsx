@@ -7,7 +7,7 @@ import { Cue, findActiveCueIndex, parseCaptionText, toBilingualSrt } from '../..
 import { EXTRACT_SCRIPT } from '../../../shared/extract'
 import { fetchProCues } from '../../../shared/auth-api'
 import { loadAvailableCaptions } from '../../../shared/caption-loader'
-import { CaptionTexture, Favorite, Theme, VocabItem } from '../../../shared/types'
+import { CaptionPosition, CaptionTexture, Favorite, Theme, VocabItem } from '../../../shared/types'
 import { toKnownLemmas, findSavedByLemma, lemmatize, useLemmaVersion } from '../lemma'
 import { browseUrlFromParams, readOpenVideoNonce } from '../lib/open-video'
 import { publishBrowseBar, publishSide, registerBrowseActions, registerSideToggle } from '../lib/browse-bridge'
@@ -22,6 +22,7 @@ import { useBackForwardNav } from '../hooks/useBackForwardNav'
 import SubtitlePanel, { WordSelection } from '../components/SubtitlePanel'
 import FavoritesTab from '../components/FavoritesTab'
 import CaptionOverlay from '../components/CaptionOverlay'
+import { normalizeCaptionPosition } from '../lib/caption-position'
 import TranslatePopup from '../components/TranslatePopup'
 
 interface VideoInfo {
@@ -96,6 +97,11 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
   // 悬停取词开关（设置页"取词行为"控制）
   const [hoverTranslate, setHoverTranslate] = useState(false)
   const [captionTexture, setCaptionTexture] = useState<CaptionTexture>('solid')
+  const [captionPosition, setCaptionPosition] = useState<CaptionPosition | null>(null)
+  const saveCaptionPosition = useCallback((p: CaptionPosition | null): void => {
+    setCaptionPosition(p)
+    void api.settingsSet({ captionPosition: p })
+  }, [])
   // 生词本：vocabWords 供字幕橙色高亮（已掌握的满级单词不再高亮）；
   // 列表本身供翻译弹窗判断"已添加"→显示删除按钮
   const [vocabList, setVocabList] = useState<VocabItem[]>([])
@@ -284,6 +290,7 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
         setCaptionWeight(s.captionWeight ?? 400)
         setCaptionShadow(s.captionShadow ?? true)
         setCaptionTexture(s.captionTexture ?? 'solid')
+        setCaptionPosition(normalizeCaptionPosition(s.captionPosition))
         setHoverTranslate(s.hoverTranslate ?? false)
       })
     }
@@ -797,6 +804,8 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
             onWordHover={hoverTranslate ? hoverWord : undefined}
             onCaptionEnter={onCaptionEnter}
             onCaptionLeave={onCaptionLeave}
+            position={captionPosition}
+            onPositionChange={saveCaptionPosition}
           />
         </div>
         {/* 保持挂载，width 过渡到 0 实现与左侧一致的收缩动效（inner 固定为当前面板宽度防重排抖动） */}

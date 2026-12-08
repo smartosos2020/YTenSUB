@@ -90,6 +90,12 @@ describe('Store', () => {
     expect(s.llm.apiKey).toBe('k')
   })
 
+  it('旧数据文件缺 captionPosition 时默认为 null', () => {
+    const { file } = makeStore()
+    fs.writeFileSync(file, JSON.stringify({ settings: { captionOpacity: 0.5 } }))
+    expect(new Store(file).getSettings().captionPosition).toBeNull()
+  })
+
   it('损坏的数据文件回退到默认值', () => {
     const { file } = makeStore()
     fs.writeFileSync(file, 'not json', 'utf8')
