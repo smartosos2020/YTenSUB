@@ -51,7 +51,20 @@
           }
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 160,
+          "resizeMode": "contain",
+          "backgroundColor": "#f2f2f6",
+          "dark": {
+            "image": "./assets/splash-icon.png",
+            "backgroundColor": "#0b0c10"
+          }
+        }
+      ]
     ]
   }
 }
