@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState, type JSX } from 'react'
+import { Toaster } from 'sonner'
 import { HashRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { api, SETTINGS_CHANGED_EVENT } from './api'
 import { applyTheme } from './theme'
@@ -228,6 +229,9 @@ export default function App(): JSX.Element {
             />
             <MainArea />
           </div>
+        </div>
+        <div className="ui-v2">
+          <Toaster position="bottom-center" />
         </div>
       </TooltipProvider>
     </HashRouter>

@@ -72,6 +72,8 @@ const api = {
     ipcRenderer.invoke('file:save-text', opts),
   dataExport: () => ipcRenderer.invoke('data:export'),
   dataImport: () => ipcRenderer.invoke('data:import'),
+  dictRank: (word: string, lemma: string): Promise<number | null> =>
+    ipcRenderer.invoke('dict:rank', word, lemma),
   dictPronounce: (word: string) => ipcRenderer.invoke('dict:pronounce', word),
   shadowingGet: (videoId: string) => ipcRenderer.invoke('shadowing:get', videoId),
   shadowingGenerate: (videoId: string, force?: boolean) =>

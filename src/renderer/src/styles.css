@@ -1079,45 +1079,8 @@ body.side-resizing .side-panel {
   opacity: 0.85;
 }
 
-/* ---------- Translate popup ---------- */
-.translate-popup {
-  position: fixed;
-  width: 340px;
-  background: var(--bg-elev);
-  border: 1px solid var(--border-hi);
-  border-radius: 8px;
-  padding: 12px;
-  z-index: 100;
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
-}
-
-.translate-popup::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: var(--accent);
-  opacity: 0.6;
-}
-
-.popup-word {
-  font-weight: 700;
-  font-size: 16px;
-  margin-bottom: 4px;
-  color: var(--accent);
-  text-shadow: 0 0 8px var(--glow);
-}
-
-/* 单词 + 发音按钮行 */
-.popup-word-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-/* 发音按钮：比通用 icon-btn 更小巧 */
+/* ---------- Translate popup（卡片本体已迁到 Tailwind，见 TranslatePopup.tsx） ---------- */
+/* 发音按钮：比通用 icon-btn 更小巧（复习页 / 精选页仍在用） */
 .vocab-speak,
 .popup-speak {
   padding: 2px;
@@ -1135,108 +1098,9 @@ body.side-resizing .side-panel {
   align-self: center;
 }
 
-.popup-close {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  color: var(--text-dim);
-  font-size: 16px;
-  line-height: 1;
-}
-
-.popup-phonetic {
-  color: var(--text-dim);
-  font-size: 13px;
-  margin-bottom: 4px;
-}
-
-.popup-translation {
-  white-space: pre-wrap;
-  line-height: 1.5;
-}
-
-.popup-translation.error {
-  color: var(--red);
-}
-
-.popup-footer {
-  margin-top: 10px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.popup-footer-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-/* 复制释义按钮：比通用 icon-btn 更小巧 */
-.popup-copy {
-  padding: 3px;
-  color: var(--text-dim);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.popup-copy svg {
-  width: 14px;
-  height: 14px;
-  display: block;
-}
-
-.popup-source {
-  font-size: 12px;
-  color: var(--text-dim);
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-/* 语境释义：结果行与按需触发按钮 */
-.popup-context {
-  margin-top: 6px;
-  font-size: 13px;
-  color: var(--accent);
-  line-height: 1.5;
-}
-
-button.popup-ctx-btn {
-  border: none;
-  padding: 0;
-  font-size: 12px;
-  color: var(--accent);
-  background: transparent;
-}
-
-button.popup-ctx-btn:hover {
-  background: transparent;
-  text-decoration: underline;
-}
-
-.popup-source::before {
-  content: '[src: ';
-  color: var(--accent-dim);
-}
-
-.popup-source::after {
-  content: ']';
-  color: var(--accent-dim);
-}
-
 .popup-saved {
   color: var(--accent);
   font-size: 13px;
-}
-
-/* 危险操作（删除）：红色文字区分，悬停与全局一致仅背景 */
-.popup-footer button.danger {
-  color: var(--red);
 }
 
 /* ---------- 右侧收藏标签页（按分类可折叠） ---------- */

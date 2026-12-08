@@ -25,6 +25,7 @@ vi.mock('../src/renderer/src/hooks/useLocalAudioFallback', () => ({
   useLocalAudioFallback: () => ({ kind: 'idle' })
 }))
 
+import { TooltipProvider } from '../src/renderer/src/components/ui/tooltip'
 import LocalPage from '../src/renderer/src/pages/LocalPage'
 
 beforeAll(() => {
@@ -46,7 +47,7 @@ afterEach(() => {
 })
 
 async function openPlayer() {
-  const view = render(<MantineProvider><LocalPage isActive /></MantineProvider>)
+  const view = render(<MantineProvider><TooltipProvider><LocalPage isActive /></TooltipProvider></MantineProvider>)
   await act(async () => {})
   await act(async () => { fireEvent.click(view.getByRole('button', { name: '打开视频' })) })
   fireEvent.click(view.getByRole('button', { name: /开始播放/ }))
@@ -183,12 +184,12 @@ describe('本地播放器交互', () => {
     await advance(300)
     expect(container.querySelector('.translate-popup')).toBeTruthy()
     fireEvent.mouseLeave(word)
-    rerender(<MantineProvider><LocalPage isActive={false} /></MantineProvider>)
+    rerender(<MantineProvider><TooltipProvider><LocalPage isActive={false} /></TooltipProvider></MantineProvider>)
     await advance(500)
     expect(play).not.toHaveBeenCalled()
     expect(video.paused).toBe(true)
     expect(container.querySelector('.translate-popup')).toBeNull()
-    rerender(<MantineProvider><LocalPage isActive /></MantineProvider>)
+    rerender(<MantineProvider><TooltipProvider><LocalPage isActive /></TooltipProvider></MantineProvider>)
     expect(container.querySelector('video')).toBe(video)
     expect(video.currentTime).toBe(123)
     expect(video.paused).toBe(true)
@@ -197,14 +198,14 @@ describe('本地播放器交互', () => {
   it('从下载任务打开指定视频，离开后返回不重置进度，也不自动搜索字幕', async () => {
     const picked = await apiMock.localPickVideo()
     const request = { downloadedVideo: picked, downloadRequest: 'download-1' }
-    const view = render(<MantineProvider><LocalPage isActive openRequest={request} /></MantineProvider>)
+    const view = render(<MantineProvider><TooltipProvider><LocalPage isActive openRequest={request} /></TooltipProvider></MantineProvider>)
     await act(async () => {})
     const video = view.container.querySelector('video')!
     expect(video.getAttribute('src')).toBe(picked.url)
     expect(apiMock.localSearchSubtitles).not.toHaveBeenCalled()
     video.currentTime = 42
-    view.rerender(<MantineProvider><LocalPage isActive={false} openRequest={request} /></MantineProvider>)
-    view.rerender(<MantineProvider><LocalPage isActive openRequest={{ ...request }} /></MantineProvider>)
+    view.rerender(<MantineProvider><TooltipProvider><LocalPage isActive={false} openRequest={request} /></TooltipProvider></MantineProvider>)
+    view.rerender(<MantineProvider><TooltipProvider><LocalPage isActive openRequest={{ ...request }} /></TooltipProvider></MantineProvider>)
     expect(video.currentTime).toBe(42)
   })
 
@@ -213,7 +214,7 @@ describe('本地播放器交互', () => {
     pause()
     fireEvent.click(video, { detail: 1, clientY: 200 })
     fireEvent.mouseEnter(word)
-    rerender(<MantineProvider><LocalPage isActive={false} /></MantineProvider>)
+    rerender(<MantineProvider><TooltipProvider><LocalPage isActive={false} /></TooltipProvider></MantineProvider>)
     await advance(500)
     expect(play).not.toHaveBeenCalled()
     expect(container.querySelector('.translate-popup')).toBeNull()

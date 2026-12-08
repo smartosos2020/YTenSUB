@@ -8,6 +8,7 @@ import { EXTRACT_SCRIPT } from '../../../shared/extract'
 import { fetchProCues } from '../../../shared/auth-api'
 import { loadAvailableCaptions } from '../../../shared/caption-loader'
 import { CaptionPosition, CaptionTexture, Favorite, Theme, VocabItem } from '../../../shared/types'
+import { countOccurrences } from '../../../shared/word-tags'
 import { toKnownLemmas, findSavedByLemma, lemmatize, useLemmaVersion } from '../lemma'
 import { browseUrlFromParams, readOpenVideoNonce } from '../lib/open-video'
 import { publishBrowseBar, publishSide, registerBrowseActions, registerSideToggle } from '../lib/browse-bridge'
@@ -83,6 +84,11 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
   const [hasCaptions, setHasCaptions] = useState(true)
   const [isFav, setIsFav] = useState(false)
   const [selection, setSelection] = useState<WordSelection | null>(null)
+  const occurrences = useMemo(
+    () => (selection ? countOccurrences(cues, selection.text, lemmatize) : 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [cues, selection?.text]
+  )
   // 悬停取词状态：弹窗是否由悬停触发（离开字幕自动关）、鼠标是否在弹窗上、关闭倒计时
   const popupFromHoverRef = useRef(false)
   const popupHoverRef = useRef(false)
@@ -865,6 +871,7 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
           video={{ videoId: video.videoId, title: video.title }}
           time={popupTime}
           savedItem={findSavedByLemma(vocabList, selection.text)}
+          occurrences={occurrences}
           onClose={closeSelection}
           onEnter={() => {
             // 移入弹窗：取消悬停弹窗的关闭倒计时

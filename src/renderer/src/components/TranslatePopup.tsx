@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { Check, Copy, Volume2, X } from 'lucide-react'
+import { toast } from 'sonner'
 import { api } from '../api'
+import { cn } from '@renderer/lib/utils'
+import { IconButton } from '@renderer/components/ui/icon-button'
+import { partsOfSpeech, wordTierFromRank, type WordTier } from '../../../shared/word-tags'
 import { speakWord } from '../speech'
 import { lemmatize, loadLemmatizer } from '../lemma'
 import { TranslateResult, VocabItem } from '../../../shared/types'
-import TrashIcon from './icons/TrashIcon'
-import VolumeIcon from './icons/VolumeIcon'
-import CopyIcon from './icons/CopyIcon'
 
 export interface PopupVideoInfo {
   videoId: string
@@ -18,12 +20,14 @@ interface Props {
   sentence: string
   video: PopupVideoInfo
   time: number
-  /** 文本已在生词本中时传入对应条目，底部按钮变为"删除生词" */
+  /** 文本已在生词本中时传入对应条目，底部按钮变为"移出生词本" */
   savedItem: VocabItem | null
   onClose: () => void
   /** 悬停取词模式：鼠标进出弹窗（离开字幕后移入弹窗不关窗） */
   onEnter?: () => void
   onLeave?: () => void
+  /** 该词在当前视频字幕中出现的次数；跟读页、设置页不传 */
+  occurrences?: number
 }
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -31,6 +35,9 @@ const SOURCE_LABEL: Record<string, string> = {
   google: 'Google',
   llm: 'LLM'
 }
+
+const BTN =
+  'inline-flex h-8 cursor-pointer items-center justify-center rounded-sm px-3 text-[13px] font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring/50'
 
 export default function TranslatePopup({
   text,
@@ -41,12 +48,14 @@ export default function TranslatePopup({
   savedItem,
   onClose,
   onEnter,
-  onLeave
+  onLeave,
+  occurrences
 }: Props): JSX.Element {
   const [result, setResult] = useState<TranslateResult | null | 'loading'>('loading')
   const [saved, setSaved] = useState(false)
   const [removed, setRemoved] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [tier, setTier] = useState<WordTier | null>(null)
   // 语境释义（按需触发，省 token）：LLM 启用且有所在句子时显示入口
   const [ctxTrans, setCtxTrans] = useState<string | 'loading' | null>(null)
   const [llmOn, setLlmOn] = useState(false)
@@ -78,6 +87,19 @@ export default function TranslatePopup({
       .then((s) => setLlmOn((s.enabledTranslators ?? []).includes('llm')))
       .catch(() => {})
   }, [])
+
+  // 词频档位：按原词查，查不到再查词元；卸载后作废
+  useEffect(() => {
+    let alive = true
+    setTier(null)
+    void Promise.resolve()
+      .then(() => api.dictRank(text, lemmatize(text)))
+      .then((rank) => alive && setTier(wordTierFromRank(rank)))
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [text])
 
   const askContext = (): void => {
     if (ctxTrans) return
@@ -120,7 +142,7 @@ export default function TranslatePopup({
     return () => document.removeEventListener('mousedown', onDocMouseDown)
   }, [onClose])
 
-  const add = useCallback(async (): Promise<void> => {
+  const add = useCallback(async (manual: boolean): Promise<void> => {
     if (!result || result === 'loading') return
     // 统一存词元：running/ran 都归并到 run，高亮与复习按词元关联（词形库懒加载，落库前确保就绪）
     await loadLemmatizer().catch(() => {})
@@ -135,6 +157,8 @@ export default function TranslatePopup({
     })
     if (!aliveRef.current) return
     setSaved(true)
+    // 自动收词（autoCollectWord）静默，只有手动点击才弹 Toast
+    if (manual) toast('已收入生词本')
     later(onClose, 1200)
   }, [result, text, video.videoId, video.title, time, sentence, onClose, later])
 
@@ -144,7 +168,7 @@ export default function TranslatePopup({
     api
       .settingsGet()
       .then((s) => {
-        if (s.autoCollectWord) void add()
+        if (s.autoCollectWord) void add(false)
       })
       .catch(() => {})
   }, [result, savedItem, saved, add])
@@ -157,6 +181,11 @@ export default function TranslatePopup({
     later(onClose, 1200)
   }
 
+  const parts = useMemo(
+    () => (result && result !== 'loading' ? partsOfSpeech(result.translation) : []),
+    [result]
+  )
+
   const copyTranslation = (): void => {
     if (!result || result === 'loading') return
     void navigator.clipboard.writeText(result.translation).then(() => {
@@ -167,53 +196,91 @@ export default function TranslatePopup({
 
   const top = Math.min(rect.bottom + 8, window.innerHeight - 220)
   const left = Math.min(Math.max(8, rect.left), window.innerWidth - 360)
+  const ready = result && result !== 'loading' ? result : null
 
   return (
-    <div ref={ref} className="translate-popup" style={{ top, left }} onMouseEnter={onEnter} onMouseLeave={onLeave}>
-      <button className="popup-close" onClick={onClose} aria-label="关闭">
-        ×
-      </button>
-      <div className="popup-word-row">
-        <div className="popup-word">{text}</div>
-        <button className="icon-btn popup-speak" title="发音" onClick={() => speakWord(text)}>
-          <VolumeIcon />
-        </button>
+    <div
+      ref={ref}
+      className="translate-popup ui-v2 fixed z-[100] flex w-[340px] flex-col gap-2 rounded-lg border border-line bg-glass p-3 text-fg shadow-[0_12px_32px_rgba(0,0,0,0.35)]"
+      style={{ top, left }}
+      onMouseEnter={onEnter}
+      onMouseLeave={onLeave}
+    >
+      <div className="flex items-center gap-1.5">
+        <div className="popup-word text-[22px] leading-tight font-semibold break-all">{text}</div>
+        {ready?.phonetic && <div className="popup-phonetic shrink-0 text-[13px] text-fg-3">[{ready.phonetic}]</div>}
+        <IconButton label="发音" onClick={() => speakWord(text)}>
+          <Volume2 />
+        </IconButton>
+        <IconButton label="关闭" className="ml-auto" onClick={onClose}>
+          <X />
+        </IconButton>
       </div>
-      {result === 'loading' && <div className="popup-translation">翻译中…</div>}
-      {result === null && <div className="popup-translation error">翻译失败</div>}
-      {result && result !== 'loading' && (
-        <>
-          {result.phonetic && <div className="popup-phonetic">[{result.phonetic}]</div>}
-          <div className="popup-translation">{result.translation}</div>
-          {ctxTrans === 'loading' && <div className="popup-context">语境释义查询中…</div>}
-          {ctxTrans && ctxTrans !== 'loading' && (
-            <div className="popup-context">语境：{ctxTrans}</div>
+      {ready && (
+        <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+          {tier && (
+            <span className="rounded-xs bg-brand-soft px-1.5 py-px font-medium text-brand-text">{tier}</span>
           )}
-          <div className="popup-footer">
-            <span className="popup-source">
-              {SOURCE_LABEL[result.source]}
-              {llmOn && sentence && !ctxTrans && (
-                <button className="popup-ctx-btn" title="结合整句语境，由 LLM 给出该词在此处的释义" onClick={askContext}>
-                  语境释义
-                </button>
-              )}
+          {parts.map((p) => (
+            <span key={p} className="rounded-xs bg-hover-2 px-1.5 py-px text-fg-2">
+              {p}
             </span>
-            <span className="popup-footer-actions">
-              <button className="popup-copy" title="复制释义" onClick={copyTranslation}>
-                {copied ? '✓' : <CopyIcon />}
+          ))}
+          {occurrences !== undefined && occurrences >= 1 && (
+            <span className="text-fg-3">本片出现 {occurrences} 次</span>
+          )}
+          <span className="popup-source text-fg-3">{SOURCE_LABEL[ready.source]}</span>
+          {llmOn && sentence && !ctxTrans && (
+            <button
+              type="button"
+              className="cursor-pointer text-brand-text hover:underline"
+              title="结合整句语境，由 LLM 给出该词在此处的释义"
+              onClick={askContext}
+            >
+              语境释义
+            </button>
+          )}
+        </div>
+      )}
+      {result === 'loading' && <div className="popup-translation text-fg-2">翻译中…</div>}
+      {result === null && <div className="popup-translation text-danger">翻译失败</div>}
+      {ready && (
+        <>
+          <div className="popup-translation text-[14px] leading-relaxed whitespace-pre-wrap">{ready.translation}</div>
+          {ctxTrans === 'loading' && (
+            <div className="popup-context rounded-sm bg-hover px-2 py-1.5 text-[13px] text-fg-2">语境释义查询中…</div>
+          )}
+          {ctxTrans && ctxTrans !== 'loading' && (
+            <div className="popup-context rounded-sm bg-hover px-2 py-1.5 text-[13px] leading-relaxed">
+              语境：{ctxTrans}
+            </div>
+          )}
+          <div className="mt-1 flex items-center gap-2">
+            {saved || removed ? (
+              <span className="popup-saved flex-1 text-[13px] text-brand-text">
+                {saved ? '已收入生词本' : '已移出生词本'}
+              </span>
+            ) : savedItem ? (
+              <button
+                type="button"
+                title="移出生词本"
+                className={cn(BTN, 'flex-1 border border-danger bg-transparent text-danger hover:bg-danger-soft')}
+                onClick={remove}
+              >
+                移出生词本
               </button>
-              {saved ? (
-                <span className="popup-saved">已加入生词本</span>
-              ) : removed ? (
-                <span className="popup-saved">已从生词本删除</span>
-              ) : savedItem ? (
-                <button className="danger icon-btn" title="删除生词" onClick={remove}>
-                  <TrashIcon />
-                </button>
-              ) : (
-                <button onClick={add}>加入生词本</button>
-              )}
-            </span>
+            ) : (
+              <button
+                type="button"
+                className={cn(BTN, 'flex-1 bg-brand text-white hover:opacity-90')}
+                onClick={() => void add(true)}
+              >
+                收入生词本
+              </button>
+            )}
+            <IconButton label="复制释义" onClick={copyTranslation}>
+              {copied ? <Check /> : <Copy />}
+            </IconButton>
           </div>
         </>
       )}

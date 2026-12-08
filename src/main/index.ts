@@ -933,6 +933,11 @@ function registerIpc(): void {
     }
     pronounceCache.set(key, value)
   }
+  ipcMain.handle('dict:rank', (_e, word: unknown, lemma: unknown) => {
+    const ok = (v: unknown): v is string => typeof v === 'string' && v.length <= 64
+    if (!ok(word) || !ok(lemma)) return null
+    return dict.freqRank(word) ?? dict.freqRank(lemma)
+  })
   ipcMain.handle('dict:pronounce', async (_e, word: string) => {
     const w = String(word ?? '').trim().toLowerCase()
     if (!/^[a-z][a-z'-]*$/.test(w)) return null
