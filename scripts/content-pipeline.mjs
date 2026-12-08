@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
-import { readContentEnv } from './content-api.mjs'
+import { assertSecureApiUrl, pipelineToken, readContentEnv } from './content-api.mjs'
 import { acquirePipelineLock } from './pipeline-lock.mjs'
 import { createPipelineNetwork } from './pipeline-network.mjs'
 import { finishPipeline } from './pipeline-result.mjs'
@@ -27,14 +27,16 @@ if (!apiKey) {
 }
 // C1 用户频道合并（可选）：缺任一键就当纯种子跑，不报错
 const apiUrl = env.AUTH_API_URL
-const adminToken = env.ADMIN_TOKEN
+// 执行端令牌（PIPELINE_TOKEN 优先）：只用于读取已审核频道与上报管线状态
+const adminToken = pipelineToken(env)
+if (apiUrl && adminToken) assertSecureApiUrl(apiUrl)
 
 const seedPath = path.join(root, 'scripts', 'seed-channels.json')
 
 /** 拉取已审核用户频道 → 种子条目；失败/未配置均降级为纯种子（返回 []） */
 async function loadUserSeeds() {
   if (!apiUrl || !adminToken) {
-    console.log('未配置 AUTH_API_URL/ADMIN_TOKEN：跳过用户频道合并（纯种子模式）')
+    console.log('未配置 AUTH_API_URL/PIPELINE_TOKEN：跳过用户频道合并（纯种子模式）')
     return []
   }
   try {

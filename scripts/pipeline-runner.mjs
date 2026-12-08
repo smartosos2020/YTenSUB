@@ -5,13 +5,29 @@ import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
-import { readContentEnv } from './content-api.mjs'
+import { pipelineToken, readContentEnv } from './content-api.mjs'
 import { acquirePipelineLock } from './pipeline-lock.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const HEARTBEAT_MS = 10_000
 // Stop the child before the server's 90-second ownership lease can expire.
 const DISCONNECT_MS = 60_000
+
+/** 子进程只继承运行所需的系统变量与内容管线配置：不把执行端进程里的其它凭据传下去 */
+const SYSTEM_ENV_KEYS = ['PATH', 'Path', 'PATHEXT', 'SystemRoot', 'SYSTEMROOT', 'windir', 'ComSpec', 'COMSPEC',
+  'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH', 'LANG', 'LC_ALL',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy']
+const PIPELINE_ENV_KEYS = ['YOUTUBE_API_KEY', 'AUTH_API_URL', 'CONTENT_UPLOAD_TOKEN', 'PIPELINE_TOKEN', 'ADMIN_TOKEN', 'PIPELINE_PROXY']
+
+export function childEnv(parentEnv, env, jobId) {
+  const out = {}
+  for (const key of SYSTEM_ENV_KEYS) if (parentEnv[key] !== undefined) out[key] = parentEnv[key]
+  for (const key of PIPELINE_ENV_KEYS) if (env[key]) out[key] = env[key]
+  // 有专用令牌时不再下发管理员令牌
+  if (out.PIPELINE_TOKEN) delete out.ADMIN_TOKEN
+  out.PIPELINE_JOB_ID = jobId
+  return out
+}
 
 export function readJobReport(filename, jobId) {
   try {
@@ -25,7 +41,9 @@ export async function runPipelineRunner({ env = readContentEnv(), fetchFn = fetc
   if (!env.AUTH_API_URL) throw new Error('执行端需要显式配置 AUTH_API_URL')
   const base = new URL(env.AUTH_API_URL)
   if (base.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(base.hostname)) throw new Error('Pipeline API requires HTTPS')
-  if (!env.ADMIN_TOKEN || !env.YOUTUBE_API_KEY) throw new Error('执行端需要 .env 中的 ADMIN_TOKEN 和 YOUTUBE_API_KEY')
+  const token = pipelineToken(env)
+  if (!token || !env.YOUTUBE_API_KEY) throw new Error('执行端需要 .env 中的 PIPELINE_TOKEN（或 ADMIN_TOKEN）和 YOUTUBE_API_KEY')
+  if (!env.PIPELINE_TOKEN) console.warn('提示：执行端正在使用 ADMIN_TOKEN。建议在服务端配置 PIPELINE_TOKEN 并写入 .env，执行端就不再需要能发卡/改会员的管理员令牌。')
   if (!fs.existsSync(path.join(root, 'resources', 'dict.json'))) throw new Error('请先运行 npm run build:dict')
   const release = await lockFn('runner')
   const runnerId = randomUUID()
@@ -52,7 +70,7 @@ export async function runPipelineRunner({ env = readContentEnv(), fetchFn = fetc
       output = fs.openSync(path.join(contentDir, 'pipeline.log'), 'a')
       child = spawnFn(process.execPath, [path.join(root, 'scripts', 'content-pipeline.mjs')], {
         cwd: root, windowsHide: true, shell: false, stdio: ['ignore', output, output],
-        env: { ...process.env, ...env, PIPELINE_JOB_ID: id }
+        env: childEnv(process.env, env, id)
       })
       child.once('error', () => { outcome = { state: 'failed', message: '本机无法启动采集进程' }; child = undefined; resolveClosed() })
       child.once('exit', code => {
@@ -74,7 +92,7 @@ export async function runPipelineRunner({ env = readContentEnv(), fetchFn = fetc
         const report = jobId ? outcome || { ...readJobReport(statusPath, jobId), state: 'running' } : undefined
         const response = await fetchFn(new URL('/admin/pipeline/poll', base), {
           method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.ADMIN_TOKEN}` },
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({ runnerId, jobId, report })
         })
         if (!response.ok) throw new Error(`管线接口 HTTP ${response.status}`)

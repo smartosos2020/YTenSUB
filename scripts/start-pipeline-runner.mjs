@@ -3,11 +3,11 @@ import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { readContentEnv } from './content-api.mjs'
+import { pipelineToken, readContentEnv } from './content-api.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const env = readContentEnv()
-if (!env.ADMIN_TOKEN || !env.YOUTUBE_API_KEY) throw new Error('请先配置 .env 中的 ADMIN_TOKEN 和 YOUTUBE_API_KEY')
+if (!pipelineToken(env) || !env.YOUTUBE_API_KEY) throw new Error('请先配置 .env 中的 PIPELINE_TOKEN（或 ADMIN_TOKEN）和 YOUTUBE_API_KEY')
 const directory = path.join(env.APPDATA || os.homedir(), 'YTenSUB')
 fs.mkdirSync(directory, { recursive: true })
 const log = fs.openSync(path.join(directory, 'pipeline-runner.log'), 'a')

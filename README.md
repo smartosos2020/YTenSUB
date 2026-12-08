@@ -174,7 +174,7 @@ Android 维护者可在 `mobile/` 执行 `npm run android:official`，使用同�
 | 翻译与 LLM | 在桌面应用设置中选择翻译源，填写可选的 OpenAI 兼容服务地址、模型与 API Key。 |
 | 在线英文字幕 | 在桌面应用设置中填写 OpenSubtitles API Key，再从本地播放器手动搜索。 |
 | 精选内容采集 | 将根目录 [.env.example](.env.example) 复制为本地 `.env`，配置 YouTube API、Worker 地址和发布令牌。 |
-| 桌面安装包发布 | 为发布脚本配置 `.env` 中的 R2 S3 凭据，执行 `npm run release`。 |
+| 桌面安装包发布 | 在 `.env.release.local`（不进 Git，只有发布脚本读取）中配置 R2 S3 凭据，执行 `npm run release`。上传前会校验安装包 sha512 与 `latest.yml`、版本号与 `package.json` 一致，并拒绝覆盖已发布的版本。 |
 | 独立部署账号服务 | 按 [服务端部署指南](server/README.md) 创建自己的 Cloudflare 资源，更新 `server/wrangler.toml`，再通过上述环境变量配置客户端地址。 |
 
 ### 服务端架构

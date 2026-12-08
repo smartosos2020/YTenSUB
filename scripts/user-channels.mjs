@@ -6,11 +6,15 @@
  * 被 content-pipeline.mjs 引用；独立成模块便于小脚本干跑验证。
  */
 
+import { assertSecureApiUrl } from './content-api.mjs'
+
 /** 拉取已通过审核的用户频道 → [{handle, submittedBy, submittedAt, status}] */
-export async function fetchApprovedUserChannels(apiUrl, adminToken, fetchFn = fetch) {
-  const base = apiUrl.replace(/\/+$/, '')
+export async function fetchApprovedUserChannels(apiUrl, token, fetchFn = fetch) {
+  const base = assertSecureApiUrl(apiUrl).href.replace(/\/+$/, '')
   const r = await fetchFn(`${base}/admin/channels?status=approved`, {
-    headers: { Authorization: `Bearer ${adminToken}` }
+    headers: { Authorization: `Bearer ${token}` },
+    redirect: 'error',
+    signal: AbortSignal.timeout(15_000)
   })
   if (!r.ok) throw new Error(`admin/channels HTTP ${r.status}`)
   const data = await r.json()
