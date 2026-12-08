@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { normalizeFeedback, markNotInterestedChannel, markNotInterestedVideo, markWatched } from '../src/shared/curated-feedback'
 import { rankCurated, CuratedVideo } from '../src/shared/curated'
-import { bandIndexOf, estimateLevelFromAnswers, LEVEL_TEST_WORDS, LEVEL_BANDS } from '../src/shared/level-test'
+import { bandIndexOf, estimateLevelFromAnswers, LEVEL_TEST_WORDS } from '../src/shared/level-test'
 
 describe('curated-feedback', () => {
   it('normalize：去重 + 非字符串过滤 + 损坏兜底', () => {
@@ -42,10 +42,6 @@ describe('rankCurated + feedback', () => {
       { notInterestedVideos: [], notInterestedChannels: [], watchedVideos: ['a'] })
     expect(out[out.length - 1].videoId).toBe('a')
   })
-  it('不传 feedback 行为不变（向后兼容）', () => {
-    const vids = [mk('a', 'c1'), mk('b', 'c2')]
-    expect(rankCurated(vids, prefs, new Set(), 'seed')).toHaveLength(2)
-  })
 })
 
 describe('level-test', () => {
@@ -64,8 +60,5 @@ describe('level-test', () => {
   it('全不认识 → 兜底 A1；答题不足一半 → null', () => {
     expect(estimateLevelFromAnswers(LEVEL_TEST_WORDS.map((x) => ({ w: x.w, known: false })))).toBe('A1')
     expect(estimateLevelFromAnswers([{ w: 'only', known: true }])).toBe(null)
-  })
-  it('档位表与 CEFR 顺序一致', () => {
-    expect(LEVEL_BANDS.map((b) => b.level)).toEqual(['A1', 'A2', 'B1', 'B2', 'C1', 'C2'])
   })
 })

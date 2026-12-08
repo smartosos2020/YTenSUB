@@ -39,8 +39,6 @@ export interface Entitlement {
   filterSensitive: boolean
 }
 
-const PLAN_RANK: Record<Plan, number> = { free: 0, pro: 1, pro_plus: 2 }
-
 /** 当前生效档位：过期即回落 free（不改动存储里的原记录） */
 export function effectivePlan(user: UserRecord, now: number): Plan {
   if (user.plan !== 'free' && user.expiresAt && user.expiresAt > now) return user.plan
@@ -64,23 +62,6 @@ export function toEntitlement(
 /** 用户级覆盖优先，未设置跟随全局 */
 export function resolveFilterSensitive(user: UserRecord, globalOn: boolean): boolean {
   return user.filterSensitive ?? globalOn
-}
-
-/**
- * 卡密兑换：从 max(now, 现有到期) 顺延天数。
- * 档位规则：当前生效档位更高时保留高档位（pro+ 用户兑 pro 卡只延时间不降级）；
- * 当前为 free（含已过期）则采用卡面档位。
- */
-export function applyCard(user: UserRecord, card: CardRecord, now: number): UserRecord {
-  const base = user.expiresAt && user.expiresAt > now ? user.expiresAt : now
-  const active = effectivePlan(user, now)
-  const plan = PLAN_RANK[active] >= PLAN_RANK[card.plan] ? active : card.plan
-  return {
-    ...user,
-    plan,
-    expiresAt: base + card.days * 86_400_000,
-    updatedAt: now
-  }
 }
 
 /** 密码学安全随机整数 [0, max)，拒绝采样消除模偏差 */
@@ -127,10 +108,9 @@ export function chooseMailProvider(env: {
 /** 去除易混淆字符（0/O/1/I/L）的卡密字符集 */
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
 
-/** 生成 YTS-XXXX-XXXX-XXXX 格式卡密；默认使用密码学安全随机源，也支持注入 rand 便于测试 */
-export function makeCardCode(rand?: () => number): string {
-  const pick = () =>
-    CODE_ALPHABET[rand ? Math.floor(rand() * CODE_ALPHABET.length) : secureRandomInt(CODE_ALPHABET.length)]
+/** 生成 YTS-XXXX-XXXX-XXXX 格式卡密（密码学安全随机源） */
+export function makeCardCode(): string {
+  const pick = () => CODE_ALPHABET[secureRandomInt(CODE_ALPHABET.length)]
   const group = () => pick() + pick() + pick() + pick()
   return `YTS-${group()}-${group()}-${group()}`
 }
@@ -235,16 +215,4 @@ export function sanitizeAnnounce(input: unknown): string | null {
   if (typeof input !== 'string') return null
   const s = input.trim()
   return s ? s.slice(0, 500) : null
-}
-
-// ---------- 会员管理（admin 手动调整） ----------
-
-/** 手动开通/顺延：等价于兑一张自定义卡（plan 不能为 free，吊销用 revokePlan） */
-export function grantPlan(user: UserRecord, plan: Exclude<Plan, 'free'>, days: number, now: number): UserRecord {
-  return applyCard(user, { code: '(admin)', plan, days }, now)
-}
-
-/** 吊销权益：回落 free、清到期（保留用户记录与过滤覆盖等其他字段） */
-export function revokePlan(user: UserRecord, now: number): UserRecord {
-  return { ...user, plan: 'free', expiresAt: null, updatedAt: now }
 }

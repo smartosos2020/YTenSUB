@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   UserRecord,
-  applyCard,
   chooseMailProvider,
   effectivePlan,
-  grantPlan,
   isValidCardCode,
   isValidEmail,
   isValidVideoId,
@@ -14,7 +12,6 @@ import {
   normalizeCardCode,
   normalizeChannelHandle,
   resolveFilterSensitive,
-  revokePlan,
   sanitizeAnnounce,
   sanitizePrefs,
   timingSafeEqualStr,
@@ -41,42 +38,7 @@ describe('effectivePlan', () => {
   })
 })
 
-describe('applyCard', () => {
-  const proCard = { code: 'YTS-AAAA-AAAA-AAAA', plan: 'pro' as const, days: 365 }
-  const plusCard = { code: 'YTS-BBBB-BBBB-BBBB', plan: 'pro_plus' as const, days: 30 }
-
-  it('免费用户兑卡：从当前时间起算', () => {
-    const u = applyCard(user('free', null), proCard, NOW)
-    expect(u.plan).toBe('pro')
-    expect(u.expiresAt).toBe(NOW + 365 * 86_400_000)
-  })
-  it('在期用户兑卡：从现有到期顺延', () => {
-    const u = applyCard(user('pro', NOW + 10 * 86_400_000), proCard, NOW)
-    expect(u.expiresAt).toBe(NOW + 375 * 86_400_000)
-  })
-  it('pro+ 在期兑 pro 卡：保留高档位只延时间', () => {
-    const u = applyCard(user('pro_plus', NOW + 5 * 86_400_000), proCard, NOW)
-    expect(u.plan).toBe('pro_plus')
-    expect(u.expiresAt).toBe(NOW + 370 * 86_400_000)
-  })
-  it('pro 在期兑 pro+ 卡：升档', () => {
-    const u = applyCard(user('pro', NOW + 5 * 86_400_000), plusCard, NOW)
-    expect(u.plan).toBe('pro_plus')
-  })
-  it('过期 pro+ 兑 pro 卡：按卡面档位', () => {
-    const u = applyCard(user('pro_plus', NOW - 1000), proCard, NOW)
-    expect(u.plan).toBe('pro')
-  })
-})
-
 describe('卡密格式', () => {
-  it('生成格式 YTS-XXXX-XXXX-XXXX 且不含易混淆字符', () => {
-    for (let i = 0; i < 50; i++) {
-      const code = makeCardCode(Math.random)
-      expect(isValidCardCode(code)).toBe(true)
-      expect(code).not.toMatch(/[01IOL]/)
-    }
-  })
   it('normalize：去空白 + 大写', () => {
     expect(normalizeCardCode('  yts-aaaa-aaaa-aaaa ')).toBe('YTS-AAAA-AAAA-AAAA')
   })
@@ -163,25 +125,6 @@ describe('isValidVideoId', () => {
   })
 })
 
-describe('grantPlan / revokePlan', () => {
-  it('手动开通：从 max(now, 到期) 顺延，等价兑卡', () => {
-    const u = grantPlan(user('free', null), 'pro', 30, NOW)
-    expect(u.plan).toBe('pro')
-    expect(u.expiresAt).toBe(NOW + 30 * 86_400_000)
-    const v = grantPlan(u, 'pro_plus', 10, NOW)
-    expect(v.plan).toBe('pro_plus')
-    expect(v.expiresAt).toBe(NOW + 40 * 86_400_000)
-  })
-  it('吊销：回落 free 清到期，其他字段保留', () => {
-    const u = { ...user('pro', NOW + 1000), filterSensitive: false }
-    const v = revokePlan(u, NOW)
-    expect(v.plan).toBe('free')
-    expect(v.expiresAt).toBe(null)
-    expect(v.filterSensitive).toBe(false)
-    expect(effectivePlan(v, NOW)).toBe('free')
-  })
-})
-
 describe('sanitizeAnnounce', () => {
   it('去首尾空白，保留正文', () => {
     expect(sanitizeAnnounce('  购买加微信 abc  ')).toBe('购买加微信 abc')
@@ -227,7 +170,9 @@ describe('resolveFilterSensitive', () => {
 describe('安全随机数与常量时间比较', () => {
   it('默认密码学随机生成卡密与 6 位验证码均符合格式', () => {
     for (let i = 0; i < 30; i++) {
-      expect(isValidCardCode(makeCardCode())).toBe(true)
+      const code = makeCardCode()
+      expect(isValidCardCode(code)).toBe(true)
+      expect(code).not.toMatch(/[01IOL]/)
       expect(makeVerificationCode()).toMatch(/^\d{6}$/)
     }
   })

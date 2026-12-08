@@ -108,15 +108,10 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('App 冒烟', () => {
-  it('启动渲染不崩溃，侧栏/标题栏就位', () => {
-    const { container } = render(<App />)
-    expect(container.querySelector('.app')).toBeTruthy()
-    expect(container.querySelector('.titlebar')).toBeTruthy()
-    expect(container.querySelector('.sidebar')).toBeTruthy()
-  })
-
   it('切换菜单只暂停本地视频，返回后保留同一个播放器、进度和字幕', async () => {
     const view = render(<MantineProvider><App /></MantineProvider>)
+    expect(view.container.querySelector('.titlebar')).toBeTruthy()
+    expect(view.container.querySelector('.sidebar')).toBeTruthy()
     await act(async () => { fireEvent.click(view.getByRole('link', { name: '本地' })) })
     // 本地页按路由懒加载：等页面块加载完再点
     const openButton = await view.findByRole('button', { name: '打开视频' })

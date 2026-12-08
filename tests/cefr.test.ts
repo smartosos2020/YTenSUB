@@ -25,9 +25,9 @@ describe('estimateLevelByFreq 离线难度估算', () => {
     expect(lv).toBe('A1')
   })
 
-  it('超纲词占比高 → 高档位；词形归一后统计', () => {
+  it('超纲词占比高 → 高档位', () => {
     const dict = fakeDict(['the', 'is'], ['serendipity', 'obfuscate', 'paradigm', 'quintessential'])
-    // 一半常见词，一半超纲词（含变形 running 不在假表里→不计入）
+    // 一半常见词，一半超纲词
     const lv = estimateLevelByFreq(
       cuesOf(['the', 'serendipity', 'is', 'obfuscate', 'the', 'paradigm', 'is', 'quintessential'], 30),
       dict

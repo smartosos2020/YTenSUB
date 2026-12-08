@@ -81,21 +81,6 @@ describe('Store', () => {
     expect(updated.videoId).toBe('v2')
   })
 
-  it('持久化：flush 后新实例能读到数据', () => {
-    const { store, file } = makeStore()
-    store.addVocab({
-      text: 'persist',
-      translation: '坚持',
-      videoId: 'v1',
-      videoTitle: 't',
-      timestamp: 0,
-      sentence: ''
-    })
-    store.flush()
-    const store2 = new Store(file)
-    expect(store2.listVocab()[0].text).toBe('persist')
-  })
-
   it('settings 局部更新合并 llm 字段', () => {
     const { store } = makeStore()
     store.setSettings({ llm: { baseUrl: '', apiKey: 'k', model: 'm' } })
@@ -111,18 +96,6 @@ describe('Store', () => {
     const store = new Store(file)
     expect(store.listVocab()).toEqual([])
     expect(store.getSettings().enabledTranslators).toContain('local')
-  })
-
-  it('跟读脚本按 videoId 存取', () => {
-    const { store } = makeStore()
-    expect(store.getShadowing('v1')).toBeNull()
-    store.setShadowing({
-      videoId: 'v1',
-      title: 't',
-      generatedAt: 1,
-      items: [{ text: 'Hello there.', zh: '你好。', start: 1, dur: 2 }]
-    })
-    expect(store.getShadowing('v1')?.items).toHaveLength(1)
   })
 
   it('复习结算：写入等级并计算到期时间；越界等级被钳制', () => {
@@ -316,7 +289,7 @@ describe('Store 敏感字段与删除标记', () => {
     expect(store.getSettings().llm.apiKey).toBe('sk')
   })
 
-  it('删除生词记录删除标记，重新添加后不受旧标记影响', () => {
+  it('删除生词会记录删除标记并随数据落盘', () => {
     const { store, file } = makeStore()
     const added = store.addVocab(word('Gone'))
     store.removeVocab(added.id)

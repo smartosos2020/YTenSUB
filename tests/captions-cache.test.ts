@@ -29,14 +29,6 @@ describe('CaptionsCache', () => {
     expect(c.get('v2')).toBeNull()
   })
 
-  it('命中刷新最近观看锚点（touchedAt 前进）', () => {
-    const c = new CaptionsCache(file)
-    c.put('v1', { title: 't', channel: 'ch', en: cues(1), zh: null })
-    const before = c.get('v1')!.touchedAt
-    const after = c.get('v1')!.touchedAt
-    expect(after).toBeGreaterThanOrEqual(before)
-  })
-
   it('LRU：超过上限淘汰最久未使用的，刚被观看的不会被误清', () => {
     const c = new CaptionsCache(file)
     // 塞满上限

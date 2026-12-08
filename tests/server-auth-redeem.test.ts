@@ -438,6 +438,56 @@ describe('Worker private D1 atomic card redemption & single source of truth', ()
     expect(body.entitlement.expiresAt).toBe(exp)
     d1.close()
   })
+
+  it('keeps the higher active plan, upgrades pro to pro_plus, and lets expired accounts take the card plan', async () => {
+    const d1 = createSqliteD1()
+    const mem = createMemoryKv()
+    const r2 = createSpyR2()
+    const now = Date.now()
+    seedSession(mem, 'plus', 'plus@example.com')
+    seedSession(mem, 'pro', 'pro@example.com')
+    seedSession(mem, 'lapsed', 'lapsed@example.com')
+    seedUser(d1, 'plus@example.com', 'pro_plus', now + 10 * DAY_MS)
+    seedUser(d1, 'pro@example.com', 'pro', now + 10 * DAY_MS)
+    seedUser(d1, 'lapsed@example.com', 'pro_plus', now - DAY_MS)
+    seedCard(d1, 'YTS-GGGG-HHHH-JJJJ', 'pro', 30)
+    seedCard(d1, 'YTS-KKKK-MMMM-NNNN', 'pro_plus', 30)
+    seedCard(d1, 'YTS-PPPP-QQQQ-RRRR', 'pro', 30)
+    const env = makeEnv(d1, mem, r2)
+    const redeem = (token: string, code: string): Promise<Response> =>
+      worker.fetch(
+        req('/redeem', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code })
+        }),
+        env
+      )
+
+    expect((await redeem('plus', 'YTS-GGGG-HHHH-JJJJ')).status).toBe(200)
+    expect((await redeem('pro', 'YTS-KKKK-MMMM-NNNN')).status).toBe(200)
+    expect((await redeem('lapsed', 'YTS-PPPP-QQQQ-RRRR')).status).toBe(200)
+
+    const row = (email: string) =>
+      d1.sqlite.prepare('SELECT plan, expires_at FROM users WHERE email = ?1').get(email) as {
+        plan: string
+        expires_at: number
+      }
+    const within = (value: number, expected: number) => {
+      expect(value).toBeGreaterThanOrEqual(expected)
+      expect(value).toBeLessThan(expected + 60_000)
+    }
+    // 在期 pro+ 兑 pro 卡：只延时间不降级
+    expect(row('plus@example.com').plan).toBe('pro_plus')
+    within(row('plus@example.com').expires_at, now + 40 * DAY_MS)
+    // 在期 pro 兑 pro+ 卡：升档并顺延
+    expect(row('pro@example.com').plan).toBe('pro_plus')
+    within(row('pro@example.com').expires_at, now + 40 * DAY_MS)
+    // 已过期：按卡面档位，从现在起算
+    expect(row('lapsed@example.com').plan).toBe('pro')
+    within(row('lapsed@example.com').expires_at, now + 30 * DAY_MS)
+    d1.close()
+  })
 })
 
 describe('Legacy account and card migration', () => {
