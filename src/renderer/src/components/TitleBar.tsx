@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type JSX, type KeyboardEvent, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type JSX, type KeyboardEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
@@ -20,8 +20,9 @@ import type { Folder } from '../../../shared/types'
 // 图标复制自 resources/icon.png（vite 构建无法引用 renderer 根目录外的文件）
 import iconUrl from '../assets/icon.png'
 import { cn } from '@renderer/lib/utils'
-import { browseActions, useBrowseBar } from '@renderer/lib/browse-bridge'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
+import { browseActions, toggleSide, useBrowseBar, useSideCollapsed } from '@renderer/lib/browse-bridge'
+import { Tip } from '@renderer/components/ui/tip'
+import { ICON_BUTTON, IconButton } from '@renderer/components/ui/icon-button'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -39,28 +40,11 @@ interface Props {
   onToggleNav(): void
 }
 
-/** 标题栏图标按钮：悬停只叠底色，不改图标颜色 */
-const ICON_BUTTON =
-  'inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] text-fg-2 outline-none transition-colors duration-150 [-webkit-app-region:no-drag] hover:bg-hover active:bg-hover-2 focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-4 [&_svg]:shrink-0'
-/** 开关开启态：只加底色，图标颜色不变 */
-const ICON_BUTTON_ON = 'bg-hover-2 hover:bg-hover-2'
 /** 窗口按钮：贴右上角撑满标题栏高度 */
 const WINDOW_BUTTON =
   'inline-flex h-full w-[46px] items-center justify-center text-fg-2 outline-none transition-colors duration-150 hover:bg-hover active:bg-hover-2 focus-visible:bg-hover [&_svg]:size-3.5'
 
 const ADDRESS_PLACEHOLDER = '搜索 YouTube 或粘贴视频链接'
-
-/** 给按钮加 Tooltip（标题栏在窗口顶端，提示朝下） */
-function Tip({ label, children }: { label: string; children: ReactElement }): JSX.Element {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent side="bottom" sideOffset={4}>
-        {label}
-      </TooltipContent>
-    </Tooltip>
-  )
-}
 
 /**
  * 自定义标题栏（主进程 frame: false），42px，整条可拖动、可交互元素 no-drag。
@@ -77,6 +61,8 @@ export default function TitleBar({
   const navigate = useNavigate()
   const onBrowse = location.pathname === '/' || location.pathname === '/browse'
   const bar = useBrowseBar()
+  const sidePage = onBrowse ? 'browse' : location.pathname === '/local' ? 'local' : null
+  const sideCollapsed = useSideCollapsed(sidePage)
   const [maximized, setMaximized] = useState(false)
   const [favMenuOpen, setFavMenuOpen] = useState(false)
   const [folders, setFolders] = useState<Folder[]>([])
@@ -142,52 +128,20 @@ export default function TitleBar({
       className="ui-v2 flex h-[42px] shrink-0 items-center gap-1 bg-app pl-[10px] text-fg select-none [-webkit-app-region:drag]"
     >
       <img src={iconUrl} alt="" draggable={false} className="size-5 shrink-0" />
-      <Tip label={navLabel}>
-        <button
-          type="button"
-          className={ICON_BUTTON}
-          aria-label={navLabel}
-          aria-expanded={!navCollapsed}
-          onClick={onToggleNav}
-        >
-          <PanelLeft />
-        </button>
-      </Tip>
+      <IconButton label={navLabel} aria-expanded={!navCollapsed} onClick={onToggleNav}>
+        <PanelLeft />
+      </IconButton>
 
       <div className="ml-1 flex items-center gap-1">
-        <Tip label="后退">
-          <button
-            type="button"
-            className={ICON_BUTTON}
-            aria-label="后退"
-            disabled={!onBrowse}
-            onClick={() => browseActions()?.back()}
-          >
-            <ChevronLeft />
-          </button>
-        </Tip>
-        <Tip label="前进">
-          <button
-            type="button"
-            className={ICON_BUTTON}
-            aria-label="前进"
-            disabled={!onBrowse}
-            onClick={() => browseActions()?.forward()}
-          >
-            <ChevronRight />
-          </button>
-        </Tip>
-        <Tip label="刷新">
-          <button
-            type="button"
-            className={ICON_BUTTON}
-            aria-label="刷新"
-            disabled={!onBrowse}
-            onClick={() => browseActions()?.reload()}
-          >
-            <RotateCw />
-          </button>
-        </Tip>
+        <IconButton label="后退" shortcut="Alt+←" disabled={!onBrowse} onClick={() => browseActions()?.back()}>
+          <ChevronLeft />
+        </IconButton>
+        <IconButton label="前进" shortcut="Alt+→" disabled={!onBrowse} onClick={() => browseActions()?.forward()}>
+          <ChevronRight />
+        </IconButton>
+        <IconButton label="刷新" disabled={!onBrowse} onClick={() => browseActions()?.reload()}>
+          <RotateCw />
+        </IconButton>
       </div>
 
       <div className="flex min-w-0 flex-1 justify-center px-2">
@@ -265,29 +219,13 @@ export default function TitleBar({
               </DropdownMenuContent>
             </DropdownMenu>
           ))}
-        <Tip label="字幕浮层">
-          <button
-            type="button"
-            className={cn(ICON_BUTTON, showCaptions && ICON_BUTTON_ON)}
-            aria-label="字幕浮层"
-            aria-pressed={showCaptions}
-            onClick={onToggleCaptions}
-          >
-            <Captions />
-          </button>
-        </Tip>
-        {onBrowse && (
-          <Tip label="右栏">
-            <button
-              type="button"
-              className={cn(ICON_BUTTON, !bar.sideCollapsed && ICON_BUTTON_ON)}
-              aria-label="右栏"
-              aria-pressed={!bar.sideCollapsed}
-              onClick={() => browseActions()?.toggleSide()}
-            >
-              <PanelRight />
-            </button>
-          </Tip>
+        <IconButton label="字幕浮层" active={showCaptions} onClick={onToggleCaptions}>
+          <Captions />
+        </IconButton>
+        {sidePage && sideCollapsed !== null && (
+          <IconButton label="右栏" active={!sideCollapsed} onClick={() => toggleSide(sidePage)}>
+            <PanelRight />
+          </IconButton>
         )}
       </div>
 

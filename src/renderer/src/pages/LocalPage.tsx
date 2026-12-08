@@ -27,12 +27,12 @@ import CaptionOverlay from '../components/CaptionOverlay'
 import SubtitlePanel, { WordSelection } from '../components/SubtitlePanel'
 import TranslatePopup from '../components/TranslatePopup'
 import LocalPlaylist from '../components/LocalPlaylist'
-import SidebarToggleIcon from '../components/SidebarToggleIcon'
 import PlayerIconButton from '../components/PlayerIconButton'
 import FolderOpenIcon from '../components/icons/FolderOpenIcon'
 import CaptionIcon from '../components/icons/CaptionIcon'
 import SearchIcon from '../components/icons/SearchIcon'
 import FullscreenIcon from '../components/icons/FullscreenIcon'
+import { publishSide, registerSideToggle } from '../lib/browse-bridge'
 import { useSidePanel } from '../hooks/useSidePanel'
 import { useZhSubtitles } from '../hooks/useZhSubtitles'
 import { useLocalAudioFallback } from '../hooks/useLocalAudioFallback'
@@ -74,6 +74,14 @@ export default function LocalPage({ isActive = true, openRequest }: {
   const [playlistRefresh, setPlaylistRefresh] = useState<HTMLSpanElement | null>(null)
   const { sideTab, setSideTab, sideCollapsed, toggleSide, sideWidth, startSideResize } =
     useSidePanel('ytensub:local-side')
+  // 右栏开关交给标题栏的「右栏」按钮
+  useEffect(() => {
+    publishSide('local', sideCollapsed)
+  }, [sideCollapsed])
+  useEffect(() => {
+    registerSideToggle('local', toggleSide)
+    return () => registerSideToggle('local', null)
+  }, [toggleSide])
   const [media, setMedia] = useState<LocalVideoFile | null>(null)
   const [query, setQuery] = useState('')
   const [cues, setCues] = useState<Cue[]>([])
@@ -554,17 +562,6 @@ export default function LocalPage({ isActive = true, openRequest }: {
           </>
         )}
         <span className="local-status" title={status}>{status}</span>
-        <button
-          type="button"
-          className="local-side-toggle"
-          title={sideCollapsed ? '展开右栏' : '收起右栏'}
-          aria-label={sideCollapsed ? '展开右栏' : '收起右栏'}
-          aria-expanded={!sideCollapsed}
-          aria-controls="local-side-panel"
-          onClick={toggleSide}
-        >
-          <SidebarToggleIcon mirrored />
-        </button>
       </div>
 
       <div className="local-body">

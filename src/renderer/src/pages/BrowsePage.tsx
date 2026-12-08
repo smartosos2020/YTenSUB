@@ -10,7 +10,7 @@ import { loadAvailableCaptions } from '../../../shared/caption-loader'
 import { CaptionTexture, Favorite, Theme, VocabItem } from '../../../shared/types'
 import { toKnownLemmas, findSavedByLemma, lemmatize, useLemmaVersion } from '../lemma'
 import { browseUrlFromParams, readOpenVideoNonce } from '../lib/open-video'
-import { publishBrowseBar, registerBrowseActions } from '../lib/browse-bridge'
+import { publishBrowseBar, publishSide, registerBrowseActions, registerSideToggle } from '../lib/browse-bridge'
 import { mapsEqual, setsEqual, useStableByContent } from '../lib/stable'
 import { captionFontCss } from '../caption-fonts'
 import { registerGuestAudio } from '../guest-audio'
@@ -714,10 +714,19 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
   // 标题栏（地址栏、星标、右栏开关）：状态经 browse-bridge 发布给标题栏
   const hasVideo = video !== null
   useEffect(() => {
-    publishBrowseBar({ url: addressInput, title: videoTitle ?? '', hasVideo, isFav, sideCollapsed })
-  }, [addressInput, videoTitle, hasVideo, isFav, sideCollapsed])
+    publishBrowseBar({ url: addressInput, title: videoTitle ?? '', hasVideo, isFav })
+  }, [addressInput, videoTitle, hasVideo, isFav])
 
-  // 标题栏按钮的操作：依赖最新的 video / 右栏状态，变化时重新注册
+  // 右栏开关：状态与操作按页经 browse-bridge 交给标题栏
+  useEffect(() => {
+    publishSide('browse', sideCollapsed)
+  }, [sideCollapsed])
+  useEffect(() => {
+    registerSideToggle('browse', toggleSide)
+    return () => registerSideToggle('browse', null)
+  }, [toggleSide])
+
+  // 标题栏按钮的操作：经 videoRef 读最新的 video，只在 loadInWebview 变化时重新注册
   useEffect(() => {
     registerBrowseActions({
       back: () => wvRef.current?.goBack(),
@@ -729,11 +738,13 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
         loadInWebview(url)
       },
       removeFav: async () => {
+        const video = videoRef.current
         if (!video) return
         await api.favRemove(video.videoId)
         setIsFav(false)
       },
       addToFolder: async (folderId) => {
+        const video = videoRef.current
         if (!video) return
         await api.favAdd({
           videoId: video.videoId,
@@ -746,11 +757,10 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
           ytCategory: video.category
         })
         setIsFav(true)
-      },
-      toggleSide
+      }
     })
     return () => registerBrowseActions(null)
-  }, [video, toggleSide, loadInWebview])
+  }, [loadInWebview])
 
   // 清空字幕与重置序号是两次渲染：中间那次不能把旧序号交给子组件
   const safeActiveIdx = activeIdx < cues.length ? activeIdx : -1

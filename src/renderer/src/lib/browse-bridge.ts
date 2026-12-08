@@ -11,7 +11,6 @@ export interface BrowseBarState {
   title: string
   hasVideo: boolean
   isFav: boolean
-  sideCollapsed: boolean
 }
 
 /** 标题栏可调用的浏览页操作 */
@@ -23,10 +22,9 @@ export interface BrowseBarActions {
   open(input: string): void
   removeFav(): Promise<void>
   addToFolder(folderId: string | null): Promise<void>
-  toggleSide(): void
 }
 
-const EMPTY: BrowseBarState = { url: '', title: '', hasVideo: false, isFav: false, sideCollapsed: false }
+const EMPTY: BrowseBarState = { url: '', title: '', hasVideo: false, isFav: false }
 
 let state: BrowseBarState = EMPTY
 let actions: BrowseBarActions | null = null
@@ -37,8 +35,7 @@ function sameState(a: BrowseBarState, b: BrowseBarState): boolean {
     a.url === b.url &&
     a.title === b.title &&
     a.hasVideo === b.hasVideo &&
-    a.isFav === b.isFav &&
-    a.sideCollapsed === b.sideCollapsed
+    a.isFav === b.isFav
   )
 }
 
@@ -71,4 +68,39 @@ function getSnapshot(): BrowseBarState {
 /** 订阅浏览页状态 */
 export function useBrowseBar(): BrowseBarState {
   return useSyncExternalStore(subscribe, getSnapshot)
+}
+
+/** 有右栏的页面 */
+export type SidePage = 'browse' | 'local'
+
+const sideState = new Map<SidePage, boolean>()
+const sideToggles = new Map<SidePage, () => void>()
+const sideListeners = new Set<() => void>()
+
+/** 发布某页右栏是否收起；值没变时不通知订阅者 */
+export function publishSide(page: SidePage, collapsed: boolean): void {
+  if (sideState.get(page) === collapsed) return
+  sideState.set(page, collapsed)
+  for (const listener of sideListeners) listener()
+}
+
+/** 注册某页的右栏开关；页面卸载时传 null */
+export function registerSideToggle(page: SidePage, toggle: (() => void) | null): void {
+  if (toggle) sideToggles.set(page, toggle)
+  else sideToggles.delete(page)
+}
+
+/** 切换某页右栏；该页没有注册开关时什么都不做 */
+export function toggleSide(page: SidePage): void {
+  sideToggles.get(page)?.()
+}
+
+function subscribeSide(listener: () => void): () => void {
+  sideListeners.add(listener)
+  return () => sideListeners.delete(listener)
+}
+
+/** 订阅某页右栏是否收起；page 为 null 或该页尚未发布时返回 null */
+export function useSideCollapsed(page: SidePage | null): boolean | null {
+  return useSyncExternalStore(subscribeSide, () => (page ? (sideState.get(page) ?? null) : null))
 }

@@ -146,6 +146,18 @@ describe('App 冒烟', () => {
     expect(video.isConnected).toBe(false)
   })
 
+  it('title-bar 右栏 toggles the local side panel', async () => {
+    const view = render(<MantineProvider><App /></MantineProvider>)
+    await act(async () => { fireEvent.click(view.getByRole('link', { name: '本地' })) })
+    await view.findByRole('button', { name: '打开视频' })
+    const toggle = view.getByRole('button', { name: '右栏' })
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    await act(async () => { fireEvent.click(toggle) })
+    expect(localStorage.getItem('ytensub:local-side-collapsed')).toBe('1')
+    expect(view.getByRole('button', { name: '右栏' }).getAttribute('aria-pressed')).toBe('false')
+    expect(view.queryByRole('button', { name: '收起右栏' })).toBeNull()
+  })
+
   it('离开浏览页后，隐藏的 BrowsePage 不再劫持全局快捷键与侧键导航', async () => {
     const view = render(<MantineProvider><App /></MantineProvider>)
     await act(async () => { await Promise.resolve() })
