@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { findSavedByLemma, lemmatize, toKnownLemmas } from '../src/renderer/src/lemma'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { findSavedByLemma, isLemmatizerReady, lemmatize, loadLemmatizer, toKnownLemmas } from '../src/renderer/src/lemma'
 import { VocabItem } from '../src/shared/types'
 
 function vocab(text: string, reviewLevel?: number): VocabItem {
@@ -16,7 +16,18 @@ function vocab(text: string, reviewLevel?: number): VocabItem {
   }
 }
 
+describe('词形库懒加载', () => {
+  it('就绪前退化为小写原词，就绪后按词元还原', async () => {
+    if (!isLemmatizerReady()) expect(lemmatize(' Running ')).toBe('running')
+    await loadLemmatizer()
+    expect(isLemmatizerReady()).toBe(true)
+    expect(lemmatize(' Running ')).toBe('run')
+  })
+})
+
 describe('lemmatize 词形还原', () => {
+  // 词形库（wink-lexicon）在渲染进程里是异步懒加载的
+  beforeAll(() => loadLemmatizer())
   it('规则变形：进行时 / 过去式 / 复数', () => {
     expect(lemmatize('running')).toBe('run')
     expect(lemmatize('played')).toBe('play')
@@ -46,6 +57,7 @@ describe('lemmatize 词形还原', () => {
 })
 
 describe('toKnownLemmas 高亮集合', () => {
+  beforeAll(() => loadLemmatizer())
   it('按词元收集，满级已掌握词不高亮', () => {
     const set = toKnownLemmas([vocab('Running', 1), vocab('swim', 6)])
     expect(set.has('run')).toBe(true)
@@ -54,6 +66,7 @@ describe('toKnownLemmas 高亮集合', () => {
 })
 
 describe('findSavedByLemma 已收藏判断', () => {
+  beforeAll(() => loadLemmatizer())
   it('生词本存 run，点 running 也能命中', () => {
     const list = [vocab('run')]
     expect(findSavedByLemma(list, 'running')?.text).toBe('run')

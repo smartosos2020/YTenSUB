@@ -45,3 +45,18 @@ describe('WordSpans', () => {
     expect(words[1].className).not.toContain('known')
   })
 })
+
+describe('useStableByContent', () => {
+  it('内容相同沿用旧引用，内容变化才换新引用', async () => {
+    const { setsEqual, useStableByContent } = await import('../src/renderer/src/lib/stable')
+    const first = new Set(['run'])
+    const { result, rerender } = renderHook(({ v }) => useStableByContent(v, setsEqual), {
+      initialProps: { v: first }
+    })
+    rerender({ v: new Set(['run']) })
+    expect(result.current).toBe(first)
+    const next = new Set(['run', 'apple'])
+    rerender({ v: next })
+    expect(result.current).toBe(next)
+  })
+})

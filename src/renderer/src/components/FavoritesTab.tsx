@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, FAVS_CHANGED_EVENT } from '../api'
+import { openVideoInBrowse } from '../lib/open-video'
 import { Favorite, Folder } from '../../../shared/types'
 import GridIcon from './icons/GridIcon'
 import ListIcon from './icons/ListIcon'
@@ -87,7 +88,7 @@ export default function FavoritesTab(): JSX.Element {
                 <div
                   key={fav.videoId}
                   className="favtab-item"
-                  onClick={() => navigate(`/browse?v=${encodeURIComponent(fav.videoId)}`)}
+                  onClick={() => openVideoInBrowse(navigate, fav.videoId)}
                 >
                   <img src={fav.thumbnail} loading="lazy" alt="" />
                   <div className="favtab-text">

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import {
   ActionIcon,
@@ -10,12 +10,12 @@ import {
   Switch,
   TextInput
 } from '@mantine/core'
-import { api } from '../api'
+import { api, SETTINGS_CHANGED_EVENT } from '../api'
 import { applyTheme, ACCENTS } from '../theme'
 import { CAPTION_FONTS, captionFontCss } from '../caption-fonts'
 import { Cue } from '../../../shared/captions'
-import { CaptionTexture, DEFAULT_SETTINGS, MASTERED_LEVEL, Settings, ShadowingStrategy, Theme, TranslateResult, TranslateSource, VocabItem } from '../../../shared/types'
-import { toKnownLemmas, findSavedByLemma } from '../lemma'
+import { CaptionTexture, DEFAULT_SETTINGS, LlmSettings, MASTERED_LEVEL, Settings, ShadowingStrategy, Theme, TranslateResult, TranslateSource, VocabItem } from '../../../shared/types'
+import { toKnownLemmas, findSavedByLemma, useLemmaVersion } from '../lemma'
 import CaptionOverlay from '../components/CaptionOverlay'
 import TranslatePopup from '../components/TranslatePopup'
 import { WordSelection } from '../components/SubtitlePanel'
@@ -89,6 +89,38 @@ const SAMPLE_CUES: Cue[] = [
 const SAMPLE_ZH = ['敏捷的棕色狐狸跳过了那只懒狗。']
 const noop = (): void => {}
 
+/** 设置补丁：只含变化的键；llm 可只给部分字段（主进程按字段合并） */
+type SettingsPatch = Omit<Partial<Settings>, 'llm'> & { llm?: Partial<LlmSettings> }
+
+/** 合并两个补丁（后者优先，llm 按字段合并）；不产生值为 undefined 的键 */
+function mergePatch(a: SettingsPatch, b: SettingsPatch): SettingsPatch {
+  const out: SettingsPatch = { ...a, ...b }
+  if (a.llm || b.llm) out.llm = { ...a.llm, ...b.llm }
+  return out
+}
+
+/** 从补丁里去掉已写盘的键（llm 按字段去） */
+function omitPatch(draft: SettingsPatch, saved: SettingsPatch): SettingsPatch {
+  const out: SettingsPatch = { ...draft }
+  for (const k of Object.keys(saved) as (keyof SettingsPatch)[]) {
+    if (k !== 'llm') delete out[k]
+  }
+  if (saved.llm && out.llm) {
+    const llm = { ...out.llm }
+    for (const k of Object.keys(saved.llm) as (keyof LlmSettings)[]) delete llm[k]
+    if (Object.keys(llm).length > 0) out.llm = llm
+    else delete out.llm
+  }
+  return out
+}
+
+function applyPatch(s: Settings, p: SettingsPatch): Settings {
+  return { ...s, ...p, llm: { ...s.llm, ...p.llm } }
+}
+
+/** 文本框防抖写盘间隔（失焦立即写） */
+const TEXT_SAVE_DELAY = 600
+
 export default function SettingsPage(): JSX.Element {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [tab, setTab] = useState<SettingsTab>('all')
@@ -124,15 +156,11 @@ export default function SettingsPage(): JSX.Element {
     )
   }
 
-  /** 开启局域网同步服务，失败提示 */
-  const startSync = async (): Promise<void> => {
-    const r = await api.syncStart()
-    if (!r) {
-      setDataMsg('同步服务启动失败（端口被占用或无局域网）')
-      return
-    }
+  /** 显示同步服务地址与配对二维码 */
+  const showSyncInfo = async (r: { ip: string; port: number; token: string }): Promise<boolean> => {
     const baseUrl = `http://${r.ip}:${r.port}`
     setSyncAddr(baseUrl)
+    setSyncQr('')
     try {
       setSyncQr(
         await QRCode.toDataURL(JSON.stringify({ type: 'ytensub-sync', version: 1, baseUrl, token: r.token }), {
@@ -140,8 +168,43 @@ export default function SettingsPage(): JSX.Element {
           width: 220
         })
       )
+      return true
     } catch {
       setDataMsg('配对码生成失败，请重试')
+      return false
+    }
+  }
+
+  /** 开启局域网同步服务，失败提示 */
+  const startSync = async (): Promise<void> => {
+    const r = await api.syncStart()
+    if (!r) {
+      setDataMsg('同步服务启动失败（端口被占用或无局域网）')
+      return
+    }
+    await showSyncInfo(r)
+  }
+
+  // 重新生成配对码：旧码立即失效（手机丢失/配对码外泄时用），已配对的手机需重新扫码
+  const [confirmRotate, setConfirmRotate] = useState(false)
+  const [syncRotating, setSyncRotating] = useState(false)
+  const rotateSyncToken = async (): Promise<void> => {
+    if (syncRotating) return
+    setSyncRotating(true)
+    try {
+      const r = await api.syncRotateToken()
+      setConfirmRotate(false)
+      if (!r) {
+        setSyncAddr('')
+        setSyncQr('')
+        setDataMsg('旧配对码已作废；同步服务未运行，重新点击「显示手机配对码」获取新码')
+        return
+      }
+      if (await showSyncInfo(r)) setDataMsg('已生成新配对码，旧码已失效：已配对的手机需重新扫码')
+    } catch {
+      setDataMsg('重新生成配对码失败，请重试')
+    } finally {
+      setSyncRotating(false)
     }
   }
   // 预览舞台取词弹窗
@@ -161,8 +224,70 @@ export default function SettingsPage(): JSX.Element {
   // 自定义预设可被点选：override 优先于由 baseUrl 推导的结果
   const [presetOverride, setPresetOverride] = useState<string | null>(null)
 
+  // 尚未写盘的本地改动（滑杆拖动中 / 文本框防抖中）：外部广播刷新设置时叠加在最新值之上，不被冲掉
+  const draftRef = useRef<SettingsPatch>({})
+  const draftTimerRef = useRef<number | null>(null)
+  // 本地改动序号：刷新请求发出后又有本地改动，则丢弃这次（可能过期的）刷新结果，
+  // 本地改动写盘后会再广播一次，届时再刷新
+  const localSeqRef = useRef(0)
+  const saveFlashTimerRef = useRef<number | null>(null)
+
+  /** 立即写盘一组改动：只发变化的键，绝不回写整份（可能过期的）设置快照 */
+  const persist = useCallback((patch: SettingsPatch): void => {
+    draftRef.current = omitPatch(draftRef.current, patch)
+    // 主进程 settings:set 对 llm 按字段合并，部分 llm 字段可直接下发
+    void api.settingsSet(patch as Partial<Settings>).then(() => {
+      setSaveFlash(true)
+      if (saveFlashTimerRef.current !== null) window.clearTimeout(saveFlashTimerRef.current)
+      saveFlashTimerRef.current = window.setTimeout(() => setSaveFlash(false), 1200)
+    })
+  }, [])
+
+  /** 只改本地状态（预览），不写盘 */
+  const applyLocal = useCallback((patch: SettingsPatch): void => {
+    localSeqRef.current++
+    setSettings((s) => (s ? applyPatch(s, patch) : s))
+  }, [])
+
+  /** 写盘所有防抖中的文本改动（失焦 / 离开页面时调用） */
+  const flushDrafts = useCallback((): void => {
+    if (draftTimerRef.current !== null) {
+      window.clearTimeout(draftTimerRef.current)
+      draftTimerRef.current = null
+    }
+    const draft = draftRef.current
+    if (Object.keys(draft).length > 0) persist(draft)
+  }, [persist])
+
   useEffect(() => {
     api.settingsGet().then(setSettings)
+    // 其他地方改了设置（标题栏字幕开关、浏览页中文字幕开关、精选偏好等）：刷新本地显示
+    const refresh = (): void => {
+      const seq = localSeqRef.current
+      void api.settingsGet().then((fresh) => {
+        if (seq !== localSeqRef.current) return
+        setSettings(applyPatch(fresh, draftRef.current))
+      })
+    }
+    window.addEventListener(SETTINGS_CHANGED_EVENT, refresh)
+    return () => window.removeEventListener(SETTINGS_CHANGED_EVENT, refresh)
+  }, [])
+
+  // 离开页面：防抖中的文本改动立即写盘，不丢最后几个字
+  useEffect(
+    () => () => {
+      flushDrafts()
+      if (saveFlashTimerRef.current !== null) window.clearTimeout(saveFlashTimerRef.current)
+    },
+    [flushDrafts]
+  )
+
+  const lemmaVersion = useLemmaVersion()
+  // 预览舞台的生词高亮与真实字幕一致：满级"已掌握"的词不再高亮
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- lemmaVersion：词形库就绪后重算
+  const knownWords = useMemo(() => toKnownLemmas(vocabList ?? []), [vocabList, lemmaVersion])
+
+  useEffect(() => {
     api.vocabList().then((l: VocabItem[]) => setVocabList(l)).catch(() => {})
     api.favList().then((l: unknown[]) => setFavCount(l.length)).catch(() => {})
     api.captionsCacheSize().then(setCaptionCacheCount).catch(() => {})
@@ -174,8 +299,6 @@ export default function SettingsPage(): JSX.Element {
   if (!settings) return <div className="page">加载中…</div>
 
   const vocabCount = vocabList?.length ?? null
-  // 预览舞台的生词高亮与真实字幕一致：满级"已掌握"的词不再高亮
-  const knownWords = toKnownLemmas(vocabList ?? [])
   // 统计卡：已掌握数（满级）+ 今日复习/认识率
   const masteredCount = vocabList
     ? vocabList.filter((v) => (v.reviewLevel ?? 0) >= MASTERED_LEVEL).length
@@ -190,20 +313,30 @@ export default function SettingsPage(): JSX.Element {
     rate: today.reviewed > 0 ? `${Math.round((today.known / today.reviewed) * 100)}%` : '-'
   }
 
-  /** 实时保存：任何修改立即写盘并广播（浏览页等即时生效） */
-  const update = (next: Settings): void => {
-    setSettings(next)
-    void api.settingsSet(next).then(() => {
-      setSaveFlash(true)
-      setTimeout(() => setSaveFlash(false), 1200)
-    })
+  /** 开关/选择类：本地即时生效 + 立即写盘（只发变化的键），并广播让浏览页等即时应用 */
+  const update = (patch: SettingsPatch): void => {
+    applyLocal(patch)
+    persist(patch)
+  }
+
+  /** 滑杆拖动中：只更新本地预览，松手（onChangeEnd）才写盘，避免每帧一次 IPC + 广播 */
+  const preview = (patch: SettingsPatch): void => {
+    draftRef.current = mergePatch(draftRef.current, patch)
+    applyLocal(patch)
+  }
+
+  /** 文本输入：本地即时显示，防抖写盘（代理/API Key 等不会按半截输入反复生效） */
+  const edit = (patch: SettingsPatch): void => {
+    preview(patch)
+    if (draftTimerRef.current !== null) window.clearTimeout(draftTimerRef.current)
+    draftTimerRef.current = window.setTimeout(flushDrafts, TEXT_SAVE_DELAY)
   }
 
   const toggle = (key: TranslateSource): void => {
     const enabled = settings.enabledTranslators.includes(key)
       ? settings.enabledTranslators.filter((k) => k !== key)
       : [...settings.enabledTranslators, key]
-    update({ ...settings, enabledTranslators: enabled })
+    update({ enabledTranslators: enabled })
   }
 
   const applyPreset = (key: string): void => {
@@ -214,7 +347,6 @@ export default function SettingsPage(): JSX.Element {
     const isPresetModel = LLM_PRESETS.some((x) => x.model === settings.llm.model)
     const model = settings.llm.model && !isPresetModel ? settings.llm.model : p.model
     update({
-      ...settings,
       llm: {
         baseUrl: p.baseUrl,
         model,
@@ -310,7 +442,7 @@ export default function SettingsPage(): JSX.Element {
                     className={settings.theme === t.key ? 'theme-card selected' : 'theme-card'}
                     onClick={() => {
                       applyTheme(t.key, settings.accentColor)
-                      update({ ...settings, theme: t.key })
+                      update({ theme: t.key })
                     }}
                   >
                     {settings.theme === t.key && <span className="theme-check">✓</span>}
@@ -335,7 +467,7 @@ export default function SettingsPage(): JSX.Element {
                       title={a.label}
                       onClick={() => {
                         applyTheme(settings.theme, a.key)
-                        update({ ...settings, accentColor: a.key })
+                        update({ accentColor: a.key })
                       }}
                     />
                   ))}
@@ -353,7 +485,7 @@ export default function SettingsPage(): JSX.Element {
                 </span>
                 <Switch
                   checked={settings.autoSpeakOnLookup}
-                  onChange={(e) => update({ ...settings, autoSpeakOnLookup: e.currentTarget.checked })}
+                  onChange={(e) => update({ autoSpeakOnLookup: e.currentTarget.checked })}
                 />
               </div>
               <div className="behavior-row">
@@ -366,7 +498,7 @@ export default function SettingsPage(): JSX.Element {
                 </span>
                 <Switch
                   checked={settings.autoCollectWord}
-                  onChange={(e) => update({ ...settings, autoCollectWord: e.currentTarget.checked })}
+                  onChange={(e) => update({ autoCollectWord: e.currentTarget.checked })}
                 />
               </div>
               <div className="behavior-row">
@@ -379,7 +511,7 @@ export default function SettingsPage(): JSX.Element {
                 </span>
                 <Switch
                   checked={settings.hoverTranslate}
-                  onChange={(e) => update({ ...settings, hoverTranslate: e.currentTarget.checked })}
+                  onChange={(e) => update({ hoverTranslate: e.currentTarget.checked })}
                 />
               </div>
               <div className="behavior-row">
@@ -390,7 +522,7 @@ export default function SettingsPage(): JSX.Element {
                 </span>
                 <Switch
                   checked={settings.reviewImages !== false}
-                  onChange={(e) => update({ ...settings, reviewImages: e.currentTarget.checked })}
+                  onChange={(e) => update({ reviewImages: e.currentTarget.checked })}
                 />
               </div>
               <div className="card-divider" />
@@ -398,7 +530,8 @@ export default function SettingsPage(): JSX.Element {
                 label="OpenSubtitles API Key"
                 labelProps={{ className: 'field-label' }}
                 value={settings.openSubtitlesApiKey ?? ''}
-                onChange={(e) => update({ ...settings, openSubtitlesApiKey: e.currentTarget.value })}
+                onChange={(e) => edit({ openSubtitlesApiKey: e.currentTarget.value })}
+                onBlur={flushDrafts}
                 placeholder="在 opensubtitles.com 的 API Consumers 页面创建"
                 description="用于按本地视频文件 Hash 搜索英文字幕；视频文件不会上传"
               />
@@ -406,7 +539,8 @@ export default function SettingsPage(): JSX.Element {
               <div className="field-label">网络代理</div>
               <TextInput
                 value={settings.proxy ?? ''}
-                onChange={(e) => update({ ...settings, proxy: e.currentTarget.value })}
+                onChange={(e) => edit({ proxy: e.currentTarget.value })}
+                onBlur={flushDrafts}
                 placeholder="留空 = 直连/跟随系统；例如 127.0.0.1:7890 或 socks5://127.0.0.1:1080"
                 description="访问 YouTube 需要自备网络环境时，在此配置代理（保存即时生效）"
               />
@@ -447,7 +581,7 @@ export default function SettingsPage(): JSX.Element {
                   const j = i + dir
                   if (i < 0 || j < 0 || j >= arr.length) return
                   ;[arr[i], arr[j]] = [arr[j], arr[i]]
-                  update({ ...settings, enabledTranslators: arr })
+                  update({ enabledTranslators: arr })
                 }
                 return [...enabledOrder, ...disabledList].map((key) => {
                   const t = TRANSLATORS.find((x) => x.key === key)!
@@ -514,7 +648,7 @@ export default function SettingsPage(): JSX.Element {
               <Select
                 value={settings.shadowingStrategy}
                 onChange={(v) =>
-                  v && update({ ...settings, shadowingStrategy: v as ShadowingStrategy })
+                  v && update({ shadowingStrategy: v as ShadowingStrategy })
                 }
                 data={[
                   { value: 'llm-fallback', label: 'LLM 优先，本地规则兜底（推荐）' },
@@ -535,7 +669,7 @@ export default function SettingsPage(): JSX.Element {
                 <Switch
                   checked={settings.levelEstimator === 'llm'}
                   onChange={(e) =>
-                    update({ ...settings, levelEstimator: e.currentTarget.checked ? 'llm' : 'freq' })
+                    update({ levelEstimator: e.currentTarget.checked ? 'llm' : 'freq' })
                   }
                 />
               </div>
@@ -548,7 +682,7 @@ export default function SettingsPage(): JSX.Element {
                 </span>
                 <Switch
                   checked={settings.autoTag}
-                  onChange={(e) => update({ ...settings, autoTag: e.currentTarget.checked })}
+                  onChange={(e) => update({ autoTag: e.currentTarget.checked })}
                 />
               </div>
               </section>
@@ -570,7 +704,8 @@ export default function SettingsPage(): JSX.Element {
                     max={32}
                     step={1}
                     value={settings.captionFontSize}
-                    onChange={(v) => update({ ...settings, captionFontSize: v })}
+                    onChange={(v) => preview({ captionFontSize: v })}
+                    onChangeEnd={(v) => update({ captionFontSize: v })}
                     label={(v) => `${v}px`}
                   />
                 </div>
@@ -581,7 +716,8 @@ export default function SettingsPage(): JSX.Element {
                     max={28}
                     step={1}
                     value={settings.captionZhSize}
-                    onChange={(v) => update({ ...settings, captionZhSize: v })}
+                    onChange={(v) => preview({ captionZhSize: v })}
+                    onChangeEnd={(v) => update({ captionZhSize: v })}
                     label={(v) => `${v}px`}
                   />
                 </div>
@@ -591,7 +727,7 @@ export default function SettingsPage(): JSX.Element {
                   <div className="field-label">英文字幕字重</div>
                   <SegmentedControl
                     value={String(settings.captionWeight)}
-                    onChange={(v) => update({ ...settings, captionWeight: Number(v) })}
+                    onChange={(v) => update({ captionWeight: Number(v) })}
                     data={WEIGHTS}
                     fullWidth
                   />
@@ -605,7 +741,8 @@ export default function SettingsPage(): JSX.Element {
                     max={1}
                     step={0.05}
                     value={settings.captionOpacity}
-                    onChange={(v) => update({ ...settings, captionOpacity: v })}
+                    onChange={(v) => preview({ captionOpacity: v })}
+                    onChangeEnd={(v) => update({ captionOpacity: v })}
                     label={(v) => `${Math.round(v * 100)}%`}
                   />
                 </div>
@@ -615,7 +752,7 @@ export default function SettingsPage(): JSX.Element {
                   <div className="field-label">字体族</div>
                   <Select
                     value={settings.captionFont}
-                    onChange={(v) => v && update({ ...settings, captionFont: v })}
+                    onChange={(v) => v && update({ captionFont: v })}
                     data={CAPTION_FONTS.map((f) => ({ value: f.key, label: f.label }))}
                     allowDeselect={false}
                   />
@@ -625,7 +762,7 @@ export default function SettingsPage(): JSX.Element {
                   <Select
                     value={settings.captionTexture}
                     onChange={(v) =>
-                      v && update({ ...settings, captionTexture: v as CaptionTexture })
+                      v && update({ captionTexture: v as CaptionTexture })
                     }
                     data={[
                       { value: 'solid', label: '纯色（默认）' },
@@ -643,7 +780,7 @@ export default function SettingsPage(): JSX.Element {
                 </span>
                 <Switch
                   checked={settings.captionShadow}
-                  onChange={(e) => update({ ...settings, captionShadow: e.currentTarget.checked })}
+                  onChange={(e) => update({ captionShadow: e.currentTarget.checked })}
                 />
               </div>
               </section>
@@ -690,8 +827,9 @@ export default function SettingsPage(): JSX.Element {
                   labelProps={{ className: 'field-label' }}
                   value={settings.llm.baseUrl}
                   onChange={(e) =>
-                    update({ ...settings, llm: { ...settings.llm, baseUrl: e.currentTarget.value } })
+                    edit({ llm: { baseUrl: e.currentTarget.value } })
                   }
+                  onBlur={flushDrafts}
                   placeholder="https://api.openai.com/v1"
                 />
                 <TextInput
@@ -699,8 +837,9 @@ export default function SettingsPage(): JSX.Element {
                   labelProps={{ className: 'field-label' }}
                   value={settings.llm.model}
                   onChange={(e) =>
-                    update({ ...settings, llm: { ...settings.llm, model: e.currentTarget.value } })
+                    edit({ llm: { model: e.currentTarget.value } })
                   }
+                  onBlur={flushDrafts}
                   placeholder="gpt-4o-mini"
                 />
               </div>
@@ -709,8 +848,9 @@ export default function SettingsPage(): JSX.Element {
                 labelProps={{ className: 'field-label' }}
                 value={settings.llm.apiKey}
                 onChange={(e) =>
-                  update({ ...settings, llm: { ...settings.llm, apiKey: e.currentTarget.value } })
+                  edit({ llm: { apiKey: e.currentTarget.value } })
                 }
+                onBlur={flushDrafts}
                 placeholder="sk-..."
               />
               <div className="card-divider" />
@@ -823,12 +963,32 @@ export default function SettingsPage(): JSX.Element {
                       <div><code>{syncAddr}</code></div>
                       {syncQr && <img src={syncQr} alt="手机同步配对码" width={180} height={180} />}
                     </div>
+                    {!confirmRotate ? (
+                      <Button
+                        variant="default"
+                        title="作废当前配对码并生成新码（手机丢失或配对码外泄时使用）"
+                        onClick={() => setConfirmRotate(true)}
+                      >
+                        重新生成配对码
+                      </Button>
+                    ) : (
+                      <span className="reset-confirm">
+                        旧配对码将立即失效，已配对的手机需要重新扫码。确定？
+                        <Button color="red" loading={syncRotating} onClick={() => void rotateSyncToken()}>
+                          确认重新生成
+                        </Button>
+                        <Button variant="default" onClick={() => setConfirmRotate(false)}>
+                          取消
+                        </Button>
+                      </span>
+                    )}
                     <Button
                       variant="subtle"
                       onClick={() => {
                         void api.syncStop()
                         setSyncAddr('')
                         setSyncQr('')
+                        setConfirmRotate(false)
                       }}
                     >
                       关闭

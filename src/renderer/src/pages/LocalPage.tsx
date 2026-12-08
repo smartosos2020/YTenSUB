@@ -12,7 +12,8 @@ import { formatSubtitleSearchQuery } from '../../../shared/local-media'
 import type { CaptionTexture, VocabItem } from '../../../shared/types'
 import { api, SETTINGS_CHANGED_EVENT, VOCAB_CHANGED_EVENT } from '../api'
 import { captionFontCss } from '../caption-fonts'
-import { findSavedByLemma, lemmatize, toKnownLemmas } from '../lemma'
+import { findSavedByLemma, lemmatize, toKnownLemmas, useLemmaVersion } from '../lemma'
+import { mapsEqual, setsEqual, useStableByContent } from '../lib/stable'
 import CaptionOverlay from '../components/CaptionOverlay'
 import SubtitlePanel, { WordSelection } from '../components/SubtitlePanel'
 import TranslatePopup from '../components/TranslatePopup'
@@ -97,11 +98,17 @@ export default function LocalPage({ isActive = true, openRequest }: {
     () => cues.map((cue) => ({ ...cue, start: Math.max(0, cue.start + subtitleOffset) })),
     [cues, subtitleOffset]
   )
-  const knownWords = useMemo(() => toKnownLemmas(vocabList), [vocabList])
-  const savedTranslations = useMemo(
+  // 词形库延迟加载完成后重算；内容不变时沿用旧引用，字幕行 memo 不因生词广播全部失效
+  const lemmaVersion = useLemmaVersion()
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- lemmaVersion：词形库就绪后重算
+  const knownLemmas = useMemo(() => toKnownLemmas(vocabList), [vocabList, lemmaVersion])
+  const glossMap = useMemo(
     () => new Map(vocabList.map((item) => [lemmatize(item.text), formatSubtitleGloss(item.translation)])),
-    [vocabList]
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 同上
+    [vocabList, lemmaVersion]
   )
+  const knownWords = useStableByContent(knownLemmas, setsEqual)
+  const savedTranslations = useStableByContent(glossMap, mapsEqual)
   const {
     showZh,
     setShowZh,

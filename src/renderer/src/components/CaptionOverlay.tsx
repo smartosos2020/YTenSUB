@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { Cue, findActiveCueIndex } from '../../../shared/captions'
 import { CaptionTexture } from '../../../shared/types'
 import { captionTextureStyle } from '../caption-style'
@@ -7,7 +7,10 @@ import { WordSelection } from './SubtitlePanel'
 
 interface Props {
   cues: Cue[]
-  time: number
+  /** 播放时间（秒）；与 activeIdx 二选一 */
+  time?: number
+  /** 当前句序号（父组件已算好时直接传入） */
+  activeIdx?: number
   /** 字幕浮层总开关（侧栏底部按钮，关闭时保持挂载、隐藏渲染，拖动位置不丢） */
   hidden?: boolean
   opacity: number
@@ -28,7 +31,7 @@ interface Props {
   /** 与 cues 等长对齐的中文字幕；null 表示尚未就绪 */
   zhLines: (string | null)[] | null
   /** 已加入生词本的单词（小写），字幕中橙色高亮 */
-  knownWords: Set<string>
+  knownWords: ReadonlySet<string>
   savedTranslations?: ReadonlyMap<string, string>
   onWordSelect: (sel: WordSelection) => void
   /** 悬停取词（悬停 300ms 弹出翻译，设置页开关控制） */
@@ -46,9 +49,10 @@ interface Props {
  * webview 区域后 mousemove/mouseup 被 guest 页面吞掉，拖拽监听器残留，
  * 再次拖动时偏移量被重复累加（字幕"逃离"鼠标）。
  */
-export default function CaptionOverlay({
+function CaptionOverlay({
   cues,
-  time,
+  time = 0,
+  activeIdx,
   hidden = false,
   opacity,
   fontSize,
@@ -66,9 +70,14 @@ export default function CaptionOverlay({
   onCaptionEnter,
   onCaptionLeave
 }: Props): JSX.Element | null {
-  const idx = findActiveCueIndex(cues, time)
+  const idx = activeIdx ?? findActiveCueIndex(cues, time)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const cleanupRef = useRef<(() => void) | null>(null)
+  // 稳定引用：拖动浮层（每帧 setOffset）时 WordSpans 的 memo 不失效
+  const handleWord = useCallback(
+    (word: string, rect: DOMRect, sentence: string) => onWordSelect({ text: word, rect, sentence }),
+    [onWordSelect]
+  )
 
   const endDrag = (): void => {
     cleanupRef.current?.()
@@ -143,7 +152,7 @@ export default function CaptionOverlay({
             sentence={cue.text}
             knownWords={knownWords}
             savedTranslations={savedTranslations}
-            onWord={(word, rect, sentence) => onWordSelect({ text: word, rect, sentence })}
+            onWord={handleWord}
             onWordHover={onWordHover}
           />
         </div>
@@ -162,3 +171,5 @@ export default function CaptionOverlay({
     </div>
   )
 }
+
+export default memo(CaptionOverlay)

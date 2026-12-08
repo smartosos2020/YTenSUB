@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, VOCAB_CHANGED_EVENT } from '../api'
 import { speakText } from '../speech'
 import { playGuestSegment, stopGuestSegment } from '../guest-audio'
-import { ShadowingScript, VocabItem } from '../../../shared/types'
-import { toKnownLemmas, findSavedByLemma } from '../lemma'
+import { ShadowingItem, ShadowingScript, VocabItem } from '../../../shared/types'
+import { toKnownLemmas, findSavedByLemma, useLemmaVersion } from '../lemma'
+import { setsEqual, useStableByContent } from '../lib/stable'
 import WordSpans from '../components/WordSpans'
 import TranslatePopup from '../components/TranslatePopup'
 import { WordSelection } from '../components/SubtitlePanel'
@@ -17,6 +18,42 @@ function estDuration(text: string): number {
   const words = text.trim().split(/\s+/).length
   return Math.max(2.5, words / 2.4)
 }
+
+interface ShadowLineProps {
+  item: ShadowingItem
+  index: number
+  active: boolean
+  /** 该句是新场景的第一句：显示场景标题 */
+  newScene: boolean
+  showZh: boolean
+  knownWords: ReadonlySet<string>
+  onSeekLine: (index: number) => void
+  onWord: (word: string, rect: DOMRect, sentence: string) => void
+}
+
+/** 单句脚本行：memo 化，播放推进（100ms 一次）时只有当前句变化的两行重渲染 */
+const ShadowLine = memo(function ShadowLine({
+  item,
+  index,
+  active,
+  newScene,
+  showZh,
+  knownWords,
+  onSeekLine,
+  onWord
+}: ShadowLineProps): JSX.Element {
+  return (
+    <div>
+      {newScene && <div className="shadow-scene">场景 {item.scene}</div>}
+      <div className={active ? 'shadow-line active' : 'shadow-line'} onClick={() => onSeekLine(index)}>
+        <div className="shadow-en">
+          <WordSpans text={item.text} sentence={item.text} knownWords={knownWords} onWord={onWord} />
+        </div>
+        {showZh && item.zh && <div className="shadow-zh">{item.zh}</div>}
+      </div>
+    </div>
+  )
+})
 
 /**
  * 跟读练习页：提词器式播放器。
@@ -62,26 +99,41 @@ export default function ShadowingPage(): JSX.Element {
     })
   }, [videoId])
 
-  // 每句的起始时间（秒）与总时长
-  const { starts, total } = useMemo(() => {
+  // 每句的起止时间（秒）与总时长：脚本加载时算一次，播放推进时不再逐句 split 文本
+  const { starts, ends, total } = useMemo(() => {
     const items = script?.items ?? []
     const starts: number[] = []
+    const ends: number[] = []
     let acc = 0
     for (const it of items) {
       starts.push(acc)
       acc += estDuration(it.text)
+      ends.push(acc)
     }
-    return { starts, total: acc }
+    return { starts, ends, total: acc }
   }, [script])
 
+  // 各句是否为新场景的第一句（场景标题）
+  const sceneStarts = useMemo(
+    () =>
+      (script?.items ?? []).map(
+        (it, i, items) => it.scene !== undefined && (i === 0 || it.scene !== items[i - 1].scene)
+      ),
+    [script]
+  )
+
+  // 当前句：第一个结束时间晚于 position 的句子（ends 递增，二分查找）
   const currentIdx = useMemo(() => {
-    const items = script?.items ?? []
-    if (items.length === 0) return -1
-    for (let i = 0; i < items.length; i++) {
-      if (position < starts[i] + estDuration(items[i].text)) return i
+    if (ends.length === 0) return -1
+    let lo = 0
+    let hi = ends.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (position < ends[mid]) hi = mid
+      else lo = mid + 1
     }
-    return items.length - 1
-  }, [position, starts, script])
+    return lo
+  }, [position, ends])
 
   // 播放推进：100ms 步进，播完自动停止并回到开头
   useEffect(() => {
@@ -144,8 +196,19 @@ export default function ShadowingPage(): JSX.Element {
     return () => window.removeEventListener(VOCAB_CHANGED_EVENT, load)
   }, [])
 
-  // 高亮集合：未掌握的生词（小写）
-  const vocabWords = useMemo(() => toKnownLemmas(vocabList), [vocabList])
+  // 高亮集合：未掌握的生词（小写）；内容不变时沿用旧引用，脚本行 memo 不失效
+  const lemmaVersion = useLemmaVersion()
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- lemmaVersion：词形库就绪后重算
+  const knownLemmas = useMemo(() => toKnownLemmas(vocabList), [vocabList, lemmaVersion])
+  const vocabWords = useStableByContent(knownLemmas, setsEqual)
+
+  // 行回调保持稳定引用，ShadowLine 的 memo 才有效
+  const seekLine = useCallback((i: number) => setPosition(starts[i] ?? 0), [starts])
+  // 点词打开翻译弹窗；不触发行的跳转定位
+  const selectWord = useCallback(
+    (word: string, rect: DOMRect, sentence: string) => setSelection({ text: word, rect, sentence }),
+    []
+  )
 
   if (!loaded) return <div className="page">加载中…</div>
 
@@ -202,31 +265,19 @@ export default function ShadowingPage(): JSX.Element {
       }
     >
       <div className="shadow-script">
-        {script.items.map((it, i) => {
-          const newScene = it.scene !== undefined && (i === 0 || it.scene !== script.items[i - 1].scene)
-          return (
-            <div key={i}>
-              {newScene && <div className="shadow-scene">场景 {it.scene}</div>}
-              <div
-                className={i === currentIdx ? 'shadow-line active' : 'shadow-line'}
-                onClick={() => setPosition(starts[i])}
-              >
-                <div className="shadow-en">
-                  <WordSpans
-                    text={it.text}
-                    sentence={it.text}
-                    knownWords={vocabWords}
-                    onWord={(word, rect, sentence) => {
-                      // 点词打开翻译弹窗；不触发行的跳转定位
-                      setSelection({ text: word, rect, sentence })
-                    }}
-                  />
-                </div>
-                {showZh && it.zh && <div className="shadow-zh">{it.zh}</div>}
-              </div>
-            </div>
-          )
-        })}
+        {script.items.map((it, i) => (
+          <ShadowLine
+            key={i}
+            item={it}
+            index={i}
+            active={i === currentIdx}
+            newScene={sceneStarts[i] ?? false}
+            showZh={showZh}
+            knownWords={vocabWords}
+            onSeekLine={seekLine}
+            onWord={selectWord}
+          />
+        ))}
       </div>
       <div className="shadow-player">
         <input

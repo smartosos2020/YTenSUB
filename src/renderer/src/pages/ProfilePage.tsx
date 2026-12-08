@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button, TextInput } from '@mantine/core'
 import { api } from '../api'
-import { AuthSession, Entitlement, Plan, fetchAnnounce, fetchEntitlement, login, redeemCard, requestCode, submitChannel } from '../../../shared/auth-api'
+import { AuthSession, Entitlement, Plan, fetchAnnounce, fetchEntitlement, login, logout as revokeSession, redeemCard, requestCode, submitChannel } from '../../../shared/auth-api'
 import { cacheEntitlement, effectiveCachedPlan, isPaidPlan } from '../../../shared/entitlement'
 import { pullPrefsToSettings, schedulePrefsPush } from '../lib/account-sync'
 import { CefrLevel } from '../../../shared/types'
@@ -38,6 +38,22 @@ export default function ProfilePage(): JSX.Element {
   const [announce, setAnnounce] = useState('')
   // 词汇量定级向导（⑩）弹层开关
   const [levelTestOpen, setLevelTestOpen] = useState(false)
+  // 会话代次：登录/登出各 +1。登出前发出的权益请求晚于登出返回时，
+  // 不得把（付费）权益写回缓存/界面，否则换号或登出后仍继承付费档
+  const sessionGenRef = useRef(0)
+  // 页面卸载后不再更新界面（请求本身照常完成，缓存写入仍受会话代次保护）
+  const aliveRef = useRef(true)
+  useEffect(() => {
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+    }
+  }, [])
+  /** 捕获当前会话代次；返回的函数判断结果是否仍属于当前会话 */
+  const sessionGuard = (): (() => boolean) => {
+    const gen = sessionGenRef.current
+    return () => gen === sessionGenRef.current
+  }
 
   useEffect(() => {
     api.entitlementGet()
@@ -47,19 +63,24 @@ export default function ProfilePage(): JSX.Element {
     fetchAnnounce()
       .then((r) => setAnnounce(r.text))
       .catch(() => {})
+    const current = sessionGuard()
     api.authGet()
       .then((a: AuthSession | null) => {
+        if (!current()) return
         setAuth(a)
         if (!a) return
         // 已登录：进页面即拉一次权益并落缓存；失败只提示，不影响页面其他功能
         fetchEntitlement(a.token)
           .then((r) => {
-            setEntitlement(r.entitlement)
+            if (!current()) return // 期间已登出/换号：丢弃
+            if (aliveRef.current) setEntitlement(r.entitlement)
             void api.entitlementSet(cacheEntitlement(r.entitlement, Date.now()))
           })
-          .catch((e) =>
-            setAuthMsg({ ok: false, text: e instanceof Error ? e.message : String(e) })
-          )
+          .catch((e) => {
+            if (current() && aliveRef.current) {
+              setAuthMsg({ ok: false, text: e instanceof Error ? e.message : String(e) })
+            }
+          })
       })
       .catch(() => {})
   }, [])
@@ -101,6 +122,7 @@ export default function ProfilePage(): JSX.Element {
     setAuthMsg(null)
     try {
       const r = await login(em, code)
+      sessionGenRef.current++ // 新会话：作废旧会话残留的请求
       const session: AuthSession = { email: em, token: r.token }
       await api.authSet(session)
       await api.entitlementSet(cacheEntitlement(r.entitlement, Date.now()))
@@ -122,15 +144,18 @@ export default function ProfilePage(): JSX.Element {
     if (!auth || entRefreshing) return
     setEntRefreshing(true)
     setAuthMsg(null)
+    const current = sessionGuard()
     try {
       const r = await fetchEntitlement(auth.token)
+      if (!current()) return
       await api.entitlementSet(cacheEntitlement(r.entitlement, Date.now()))
+      if (!current() || !aliveRef.current) return
       setEntitlement(r.entitlement)
       setAuthMsg({ ok: true, text: '权益已刷新' })
     } catch (e) {
-      setAuthMsg({ ok: false, text: e instanceof Error ? e.message : String(e) })
+      if (current() && aliveRef.current) setAuthMsg({ ok: false, text: e instanceof Error ? e.message : String(e) })
     } finally {
-      setEntRefreshing(false)
+      if (aliveRef.current) setEntRefreshing(false)
     }
   }
 
@@ -140,28 +165,38 @@ export default function ProfilePage(): JSX.Element {
     if (!auth || !code || redeeming) return
     setRedeeming(true)
     setAuthMsg(null)
+    const current = sessionGuard()
     try {
       const r = await redeemCard(auth.token, code)
+      if (!current()) return // 兑换期间已登出：权益归旧账号，不写回本地
       await api.entitlementSet(cacheEntitlement(r.entitlement, Date.now()))
+      if (!aliveRef.current) return
       setEntitlement(r.entitlement)
       setCardCode('')
       setAuthMsg({ ok: true, text: `兑换成功，当前档位：${PLAN_LABEL[r.entitlement.plan]}` })
     } catch (e) {
-      setAuthMsg({ ok: false, text: e instanceof Error ? e.message : String(e) })
+      if (current() && aliveRef.current) setAuthMsg({ ok: false, text: e instanceof Error ? e.message : String(e) })
     } finally {
-      setRedeeming(false)
+      if (aliveRef.current) setRedeeming(false)
     }
   }
 
-  /** 登出：清除落库会话、权益缓存与内存态权益（防止换号继承宽限期内的付费档） */
+  /**
+   * 登出：清除落库会话、权益缓存与内存态权益（防止换号继承宽限期内的付费档），
+   * 再尽力吊销服务端会话（fire-and-forget：网络失败不影响、也不阻塞本地登出）
+   */
   const logout = async (): Promise<void> => {
+    const token = auth?.token
+    sessionGenRef.current++ // 先作废进行中的权益请求，避免其晚到后写回付费权益
     await api.authSet(null)
     await api.entitlementSet(null)
     setAuth(null)
     setEntitlement(null)
+    setGracePlan('free')
     setAuthCode('')
     setCardCode('')
     setAuthMsg(null)
+    if (token) void revokeSession(token).catch(() => {})
   }
 
   // 生效档位：在线以服务端拉到的权益为准；拉不到（离线）回落本地缓存宽限

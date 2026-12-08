@@ -1,6 +1,6 @@
 import { formatSubtitleGloss } from '../../../shared/subtitle-gloss'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import type { WebviewTag } from 'electron'
 import { api, SETTINGS_CHANGED_EVENT, VOCAB_CHANGED_EVENT } from '../api'
 import { Cue, findActiveCueIndex, parseCaptionText, toBilingualSrt } from '../../../shared/captions'
@@ -8,7 +8,9 @@ import { EXTRACT_SCRIPT } from '../../../shared/extract'
 import { fetchProCues } from '../../../shared/auth-api'
 import { loadAvailableCaptions } from '../../../shared/caption-loader'
 import { CaptionTexture, Favorite, Folder, Theme, VocabItem } from '../../../shared/types'
-import { toKnownLemmas, findSavedByLemma, lemmatize } from '../lemma'
+import { toKnownLemmas, findSavedByLemma, lemmatize, useLemmaVersion } from '../lemma'
+import { browseUrlFromParams, readOpenVideoNonce } from '../lib/open-video'
+import { mapsEqual, setsEqual, useStableByContent } from '../lib/stable'
 import { captionFontCss } from '../caption-fonts'
 import { registerGuestAudio } from '../guest-audio'
 import { useSidePanel } from '../hooks/useSidePanel'
@@ -61,19 +63,26 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
   const isActiveRef = useRef(isActive)
   isActiveRef.current = isActive
   const [searchParams] = useSearchParams()
-  const initialUrl = searchParams.get('v')
-    ? `https://www.youtube.com/watch?v=${encodeURIComponent(searchParams.get('v')!)}` +
-      (searchParams.get('t') ? `&t=${Number(searchParams.get('t'))}s` : '')
-    : 'https://www.youtube.com'
+  const location = useLocation()
+  // "打开视频"命令的一次性 nonce（收藏/精选等页面跳转时带上，见 lib/open-video）
+  const openNonce = readOpenVideoNonce(location.state)
+  const initialUrl = browseUrlFromParams(searchParams)
 
   const [preloadPath, setPreloadPath] = useState<string | null>(null)
   // src 仅用于 webview 初次挂载；之后所有导航走 loadURL，
-  // 否则把 guest 上报的 URL 回写 src 会把 SPA 导航变成整页重载
-  const [src] = useState(initialUrl)
+  // 否则把 guest 上报的 URL 回写 src 会把 SPA 导航变成整页重载。
+  // 唯一例外：webview 还没挂载（preload 路径未就绪）时收到打开命令，直接改初始 src
+  const [src, setSrc] = useState(initialUrl)
   const [addressInput, setAddressInput] = useState(initialUrl)
   const [video, setVideo] = useState<VideoInfo | null>(null)
   const [cues, setCues] = useState<Cue[]>([])
-  const [time, setTime] = useState(0)
+  // 播放时钟（guest 每 300ms 上报）只写 ref；state 里只放当前句序号，换句时才重渲染
+  const timeRef = useRef(0)
+  const cuesRef = useRef<Cue[]>([])
+  const [activeIdx, setActiveIdx] = useState(-1)
+  const activeIdxRef = useRef(-1)
+  // 翻译弹窗打开时的播放时间（加入生词本时记录出处）
+  const [popupTime, setPopupTime] = useState(0)
   const [hasCaptions, setHasCaptions] = useState(true)
   const [isFav, setIsFav] = useState(false)
   const [favMenuOpen, setFavMenuOpen] = useState(false)
@@ -96,11 +105,18 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
   // 生词本：vocabWords 供字幕橙色高亮（已掌握的满级单词不再高亮）；
   // 列表本身供翻译弹窗判断"已添加"→显示删除按钮
   const [vocabList, setVocabList] = useState<VocabItem[]>([])
-  const vocabWords = useMemo(() => toKnownLemmas(vocabList), [vocabList])
-  const savedTranslations = useMemo(
+  // 词形库延迟加载完成后重算词元派生数据
+  const lemmaVersion = useLemmaVersion()
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- lemmaVersion：词形库就绪后重算
+  const knownLemmas = useMemo(() => toKnownLemmas(vocabList), [vocabList, lemmaVersion])
+  const glossMap = useMemo(
     () => new Map(vocabList.map((item) => [lemmatize(item.text), formatSubtitleGloss(item.translation)])),
-    [vocabList]
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 同上
+    [vocabList, lemmaVersion]
   )
+  // 内容不变时沿用旧引用：生词广播（复习、他页增删）不应让整张字幕列表的 memo 失效
+  const vocabWords = useStableByContent(knownLemmas, setsEqual)
+  const savedTranslations = useStableByContent(glossMap, mapsEqual)
   // 应用主题：useGuestTheme 同步到 YouTube guest 页面
   const [theme, setTheme] = useState<Theme>('night')
 
@@ -119,12 +135,14 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
   const { fsMode, fsModeRef, fsIgnoreLeaveRef, enterFs, exitFs } = useAppFullscreen(wvRef)
   useBackForwardNav(wvRef, isActive)
 
-  // 弹窗打开时视频是否原本在播：关闭弹窗时据此恢复播放
-  const resumeOnCloseRef = useRef(false)
+  // 弹窗打开时视频是否原本在播（promise：暂停的 executeJavaScript 往返可能还没返回），关闭弹窗时据此恢复
+  const resumeOnCloseRef = useRef<Promise<boolean> | null>(null)
   const popupOpenRef = useRef(false)
-  // 悬停字幕暂停：取词时不让字幕跑走；wasPlayingRef 记录悬停暂停前的播放状态
+  // 悬停字幕暂停：取词时不让字幕跑走；hoverWasPlayingRef 为悬停暂停前的播放状态（同为 promise）
   const hoverPauseRef = useRef(false)
-  const wasPlayingRef = useRef(false)
+  const hoverWasPlayingRef = useRef<Promise<boolean> | null>(null)
+  // 已离开字幕/关闭弹窗、等暂停结果决定是否恢复播放的结算；期间再次悬停/开弹窗会接管它
+  const pendingResumeRef = useRef<Promise<boolean> | null>(null)
 
   /** 暂停 guest 视频，resolve 暂停前是否在播 */
   const pauseGuestVideo = useCallback((): Promise<boolean> => {
@@ -144,6 +162,27 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
       .catch(() => {})
   }, [])
 
+  /** 等暂停前的播放状态落定后再决定是否恢复；期间被新的悬停/弹窗接管则不恢复 */
+  const resumeWhenSettled = useCallback(
+    (wasPlaying: Promise<boolean>): void => {
+      pendingResumeRef.current = wasPlaying
+      void wasPlaying.then((was) => {
+        if (pendingResumeRef.current !== wasPlaying) return
+        pendingResumeRef.current = null
+        if (was && !hoverPauseRef.current && !popupOpenRef.current) playGuestVideo()
+      })
+    },
+    [playGuestVideo]
+  )
+
+  /** 暂停 guest 视频；若上一轮恢复尚未结算，接管它（任一在播即视为原本在播） */
+  const pauseTakingOverPending = useCallback((): Promise<boolean> => {
+    const pending = pendingResumeRef.current
+    pendingResumeRef.current = null
+    const paused = pauseGuestVideo()
+    return pending ? Promise.all([pending, paused]).then(([a, b]) => a || b) : paused
+  }, [pauseGuestVideo])
+
   /**
    * 打开翻译弹窗；首次打开时暂停视频并记住播放状态。
    * 若悬停字幕已把视频暂停（取词场景），以悬停前的播放状态为准。
@@ -154,16 +193,16 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
       const firstOpen = !popupOpenRef.current
       popupOpenRef.current = true
       setSelection(sel)
+      setPopupTime(timeRef.current)
       if (!firstOpen) return
       if (hoverPauseRef.current) {
-        resumeOnCloseRef.current = wasPlayingRef.current
+        resumeOnCloseRef.current = hoverWasPlayingRef.current ?? Promise.resolve(false)
         return
       }
-      void pauseGuestVideo().then((wasPlaying) => {
-        resumeOnCloseRef.current = wasPlaying
-      })
+      // 直接保存 promise：弹窗在暂停往返返回前就被关掉时也能正确恢复
+      resumeOnCloseRef.current = pauseTakingOverPending()
     },
-    [pauseGuestVideo]
+    [pauseTakingOverPending]
   )
 
   /** 悬停取词：悬停 300ms 弹翻译（与点击同一弹窗、同一暂停逻辑）；标记为悬停弹出，离开字幕自动关 */
@@ -188,16 +227,17 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
     if (!popupOpenRef.current) return
     popupOpenRef.current = false
     setSelection(null)
-    const shouldResume = resumeOnCloseRef.current
-    resumeOnCloseRef.current = false
+    const shouldResume = resumeOnCloseRef.current ?? Promise.resolve(false)
+    resumeOnCloseRef.current = null
     const stillHovering = !!document.querySelector('.caption-line:hover')
     hoverPauseRef.current = stillHovering
     if (stillHovering) {
-      wasPlayingRef.current = shouldResume
+      hoverWasPlayingRef.current = shouldResume
       return
     }
-    if (shouldResume) playGuestVideo()
-  }, [playGuestVideo])
+    hoverWasPlayingRef.current = null
+    resumeWhenSettled(shouldResume)
+  }, [resumeWhenSettled])
 
   /** 悬停到字幕：暂停播放，方便取词（弹窗已打开时不重复处理） */
   const onCaptionEnter = useCallback((): void => {
@@ -208,10 +248,9 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
     }
     if (popupOpenRef.current || hoverPauseRef.current) return
     hoverPauseRef.current = true
-    void pauseGuestVideo().then((wasPlaying) => {
-      wasPlayingRef.current = wasPlaying
-    })
-  }, [pauseGuestVideo])
+    // 保存 promise 而非等它返回再写：mouseleave 可能先于暂停往返到达
+    hoverWasPlayingRef.current = pauseTakingOverPending()
+  }, [pauseTakingOverPending])
 
   /** 离开字幕：恢复播放；弹窗打开时保持暂停，等弹窗关闭统一结算。
    *  悬停触发的弹窗：离开字幕 400ms 后自动关闭并恢复播放（移入弹窗则取消） */
@@ -228,11 +267,10 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
     }
     if (!hoverPauseRef.current) return
     hoverPauseRef.current = false
-    if (wasPlayingRef.current) {
-      wasPlayingRef.current = false
-      playGuestVideo()
-    }
-  }, [playGuestVideo, closeSelection])
+    const wasPlaying = hoverWasPlayingRef.current ?? Promise.resolve(false)
+    hoverWasPlayingRef.current = null
+    resumeWhenSettled(wasPlaying)
+  }, [resumeWhenSettled, closeSelection])
 
   useEffect(() => {
     api.getWebviewPreloadPath().then(setPreloadPath)
@@ -387,17 +425,71 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
     )
   }, [])
 
-  // 单句循环与快捷键需要最新值：用 ref 镜像，避免事件回调闭包过期
-  const timeRef = useRef(0)
-  const cuesRef = useRef<Cue[]>([])
+  // 单句循环与快捷键需要最新值：用 ref 镜像（timeRef/cuesRef 在上方声明），避免事件回调闭包过期
   const [looping, setLooping] = useState(false)
   const loopRef = useRef(false)
   useEffect(() => {
-    cuesRef.current = cues
-  }, [cues])
-  useEffect(() => {
     loopRef.current = looping
   }, [looping])
+
+  /** 按当前时钟重算当前句；只有序号变化才 setState（页面隐藏时不算，回到页面再补算） */
+  const syncActiveIdx = useCallback((): void => {
+    const idx = findActiveCueIndex(cuesRef.current, timeRef.current)
+    if (idx === activeIdxRef.current) return
+    activeIdxRef.current = idx
+    setActiveIdx(idx)
+  }, [])
+  useEffect(() => {
+    cuesRef.current = cues
+    syncActiveIdx()
+  }, [cues, syncActiveIdx])
+  useEffect(() => {
+    if (isActive) syncActiveIdx()
+  }, [isActive, syncActiveIdx])
+
+  // webview attach 并 dom-ready 之前调用 loadURL/getURL 会同步抛错：先排队，dom-ready 后补发
+  const wvReadyRef = useRef(false)
+  const pendingUrlRef = useRef<string | null>(null)
+  const loadInWebview = useCallback((url: string): void => {
+    const wv = wvRef.current
+    if (!wv) {
+      setSrc(url) // webview 尚未挂载：作为初始地址
+      return
+    }
+    if (!wvReadyRef.current) {
+      pendingUrlRef.current = url
+      return
+    }
+    try {
+      void wv.loadURL(url).catch(() => {})
+    } catch {
+      pendingUrlRef.current = url
+    }
+  }, [])
+
+  // "打开视频"命令：nonce 变化即加载（同一视频中途被 YouTube 内导航带走后再次打开也生效）。
+  // 走 loadURL 而非重挂载 webview，保留 webview 的后退/前进历史
+  const handledOpenRef = useRef<string | null>(openNonce)
+  useEffect(() => {
+    if (!openNonce || handledOpenRef.current === openNonce) return
+    handledOpenRef.current = openNonce
+    const url = browseUrlFromParams(searchParams)
+    closeSelection()
+    const wv = wvRef.current
+    if (wv && wvReadyRef.current) {
+      // 目标视频正显示在 webview 里（且没指定起播时间）：保持原样，不打断播放
+      try {
+        const cur = new URL(wv.getURL())
+        const target = new URL(url)
+        const vid = target.searchParams.get('v')
+        if (vid && !target.searchParams.get('t') && cur.pathname === '/watch' && cur.searchParams.get('v') === vid) return
+      } catch {
+        /* 取不到当前地址：照常加载 */
+      }
+    }
+    setAddressInput(url)
+    loadInWebview(url)
+  }, [openNonce, searchParams, closeSelection, loadInWebview])
 
   // 原声片段播放（跟读页通过 guest-audio 桥调用）：seek 到句首播放，定时到句尾暂停
   const segmentTimerRef = useRef<number | null>(null)
@@ -438,14 +530,12 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
             playSegmentNow(start, dur)
           } else {
             pendingSegmentRef.current = { videoId: vid, start, dur }
-            wvRef.current
-              ?.loadURL(`https://www.youtube.com/watch?v=${encodeURIComponent(vid)}`)
-              .catch(() => {})
+            loadInWebview(`https://www.youtube.com/watch?v=${encodeURIComponent(vid)}`)
           }
         },
         stop: stopSegment
       }),
-    [video?.videoId, playSegmentNow, stopSegment]
+    [video?.videoId, playSegmentNow, stopSegment, loadInWebview]
   )
 
   // webview 事件接线（ipc-message / dom-ready / 原生全屏拦截）
@@ -474,8 +564,9 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
           resetZh()
         }
       } else if (msg.kind === 'time' && typeof msg.time === 'number') {
-        setTime(msg.time)
         timeRef.current = msg.time
+        // 只在换句时重渲染；浏览页隐藏（display:none）时不触发渲染，切回时补算
+        if (isActiveRef.current) syncActiveIdx()
         // 单句循环：越过当前句结尾就跳回句首重播
         if (loopRef.current) {
           const cs = cuesRef.current
@@ -505,6 +596,13 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
     // 隐藏 YouTube 原生字幕 + 应用级全屏的播放器样式（同时隐藏会遮挡播放器的页面元素）；
     // guest 页面滚动条样式由 useGuestTheme 按主题注入
     const onDomReady = (): void => {
+      wvReadyRef.current = true
+      // webview 就绪前收到的打开命令：此时补发
+      const pendingUrl = pendingUrlRef.current
+      if (pendingUrl) {
+        pendingUrlRef.current = null
+        loadInWebview(pendingUrl)
+      }
       wv
         .insertCSS(
           '.caption-window, .ytp-caption-window-container { display: none !important; }' +
@@ -555,7 +653,9 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
     themeRef,
     fsIgnoreLeaveRef,
     seek,
-    playSegmentNow
+    playSegmentNow,
+    syncActiveIdx,
+    loadInWebview
   ])
 
   // Escape：先关翻译弹窗，其次退出应用级全屏（仅浏览页激活时响应）
@@ -604,21 +704,23 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [seek])
 
-  /** 导出双语字幕（SRT）：英文行 + 当前中文行（如有） */
-  const exportSubs = (): void => {
+  /** 导出双语字幕（SRT）：英文行 + 当前中文行（如有）。引用稳定，字幕面板 memo 才有效 */
+  const videoTitle = video?.title
+  const videoId = video?.videoId
+  const exportSubs = useCallback((): void => {
     if (cues.length === 0) return
     void api.saveTextFile({
-      defaultName: `${video?.title || video?.videoId || 'subtitles'}.srt`,
+      defaultName: `${videoTitle || videoId || 'subtitles'}.srt`,
       content: toBilingualSrt(cues, showZh ? zhLines : null),
       filterName: 'SRT 字幕',
       ext: 'srt'
     })
-  }
+  }, [cues, showZh, zhLines, videoTitle, videoId])
 
   const navigate = (): void => {
     const url = toUrl(addressInput)
     setAddressInput(url)
-    wvRef.current?.loadURL(url).catch(() => {})
+    loadInWebview(url)
   }
 
   const openFavMenu = async (): Promise<void> => {
@@ -709,7 +811,7 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
           )}
           <CaptionOverlay
             cues={cues}
-            time={time}
+            activeIdx={activeIdx}
             hidden={!showCaptions}
             opacity={captionOpacity}
             fontSize={captionFontSize}
@@ -751,7 +853,8 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
             {sideTab === 'subs' ? (
               <SubtitlePanel
                 cues={cues}
-                time={time}
+                windowed
+                activeIdx={activeIdx}
                 hasCaptions={hasCaptions}
                 onSeek={seek}
                 onWordSelect={openSelection}
@@ -782,7 +885,7 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
           rect={selection.rect}
           sentence={selection.sentence}
           video={{ videoId: video.videoId, title: video.title }}
-          time={time}
+          time={popupTime}
           savedItem={findSavedByLemma(vocabList, selection.text)}
           onClose={closeSelection}
           onEnter={() => {

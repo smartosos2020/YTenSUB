@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api'
 import { CefrLevel, CEFR_LEVELS, FAV_TAG_PRESETS, Favorite, Folder, ShadowingResult, ShadowingScript } from '../../../shared/types'
@@ -12,6 +12,7 @@ import EditIcon from '../components/icons/EditIcon'
 import PageShell from '../components/PageShell'
 import Pagination from '../components/Pagination'
 import { fmtDuration, hueOf } from '../lib/format'
+import { openVideoInBrowse } from '../lib/open-video'
 
 type ViewMode = 'grid' | 'list'
 /** 分组轴：分类（手动语义）/ 创作者（客观属性，虚拟分组不落库） */
@@ -76,14 +77,38 @@ export default function FavoritesPage(): JSX.Element {
     void reload()
   }, [reload])
 
-  // 后台补估难度：只对有字幕缓存的收藏（freq 离线估，零网络开销）
+  // 后台补估难度：只对有字幕缓存的收藏（freq 离线估，零网络开销）。
+  // 每个视频本页只尝试一次（记在 ref 里），排队串行估，整轮结束后统一 reload 一次；
+  // 否则每估出一个就 reload → 新数组 → 对剩下所有未评估的再发一轮（O(N²) IPC + 重复请求）
+  const levelAttemptedRef = useRef(new Set<string>())
+  const levelQueueRef = useRef<string[]>([])
+  const levelRunningRef = useRef(false)
+  const unmountedRef = useRef(false)
+  useEffect(() => {
+    unmountedRef.current = false
+    return () => {
+      unmountedRef.current = true // 离开页面：停止补估
+    }
+  }, [])
   useEffect(() => {
     for (const f of favorites) {
-      if (f.level) continue
-      void api.favEstimateLevel(f.videoId, 'freq', true).then((lv) => {
-        if (lv) void reload()
-      })
+      if (f.level || levelAttemptedRef.current.has(f.videoId)) continue
+      levelAttemptedRef.current.add(f.videoId)
+      levelQueueRef.current.push(f.videoId)
     }
+    // 已有一轮在跑：新入队的由它顺带处理
+    if (levelRunningRef.current || levelQueueRef.current.length === 0) return
+    levelRunningRef.current = true
+    void (async () => {
+      let changed = false
+      while (levelQueueRef.current.length > 0 && !unmountedRef.current) {
+        const videoId = levelQueueRef.current.shift()!
+        const lv = await api.favEstimateLevel(videoId, 'freq', true).catch(() => null)
+        if (lv) changed = true
+      }
+      levelRunningRef.current = false
+      if (changed && !unmountedRef.current) void reload()
+    })()
   }, [favorites, reload])
 
   const createFolder = async (): Promise<void> => {
@@ -107,7 +132,7 @@ export default function FavoritesPage(): JSX.Element {
   }
 
   const open = (fav: Favorite): void => {
-    navigate(`/browse?v=${encodeURIComponent(fav.videoId)}`)
+    openVideoInBrowse(navigate, fav.videoId)
   }
 
   /** 生成脚本并跳转跟读页；force 时覆盖已有脚本 */
@@ -152,17 +177,28 @@ export default function FavoritesPage(): JSX.Element {
     navigate(`/shadowing?v=${encodeURIComponent(vid)}`)
   }
 
-  const countOf = (folderId: string | null | undefined): number => {
-    if (folderId === undefined) return favorites.length
-    return favorites.filter((f) => f.folderId === (folderId ?? null)).length
-  }
+  // 分类/创作者计数与头像：收藏变化时一次遍历算好，渲染（含每次搜索按键）只查表
+  const { folderCounts, creators, creatorCounts, creatorAvatars } = useMemo(() => {
+    const folderCounts = new Map<string | null, number>()
+    const creatorCounts = new Map<string, number>()
+    const creatorAvatars = new Map<string, string>()
+    for (const f of favorites) {
+      const fid = f.folderId ?? null
+      folderCounts.set(fid, (folderCounts.get(fid) ?? 0) + 1)
+      if (!f.channel) continue
+      creatorCounts.set(f.channel, (creatorCounts.get(f.channel) ?? 0) + 1)
+      if (f.avatar && !creatorAvatars.has(f.channel)) creatorAvatars.set(f.channel, f.avatar)
+    }
+    return { folderCounts, creators: [...creatorCounts.keys()].sort(), creatorCounts, creatorAvatars }
+  }, [favorites])
+
+  const countOf = (folderId: string | null | undefined): number =>
+    folderId === undefined ? favorites.length : (folderCounts.get(folderId ?? null) ?? 0)
 
   // 创作者分组（虚拟，不落库）：频道去重 + 计数；头像取该频道任一收藏的头像
-  const creators = [...new Set(favorites.map((f) => f.channel).filter(Boolean))].sort()
   const countOfCreator = (c: string | undefined): number =>
-    c === undefined ? favorites.length : favorites.filter((f) => f.channel === c).length
-  const creatorAvatar = (c: string): string | null =>
-    favorites.find((f) => f.channel === c && f.avatar)?.avatar ?? null
+    c === undefined ? favorites.length : (creatorCounts.get(c) ?? 0)
+  const creatorAvatar = (c: string): string | null => creatorAvatars.get(c) ?? null
 
   // 组合筛选：分组轴（分类/创作者）+ 搜索 + 难度 + 标签（多选"或"）
   const q = search.trim().toLowerCase()

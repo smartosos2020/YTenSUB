@@ -43,6 +43,10 @@ export default function ReviewPage(): JSX.Element {
   const [imagesEnabled, setImagesEnabled] = useState(true)
   const [visual, setVisual] = useState<VocabVisualResult | null>(null)
   const [visualLoading, setVisualLoading] = useState(false)
+  // 图片请求序号 + 当前卡片 id：换卡/再次请求后，旧请求（含"换一张"）的结果一律丢弃，
+  // 否则点"换一张"后立刻评分，上一张卡的图会出现在下一张卡上
+  const visualReqRef = useRef(0)
+  const currentItemIdRef = useRef<string | undefined>(undefined)
 
   useEffect(() => {
     const now = Date.now()
@@ -63,8 +67,13 @@ export default function ReviewPage(): JSX.Element {
   const visualTranslation = item?.translation ?? ''
   const visualSentence = item?.sentence ?? ''
 
+  currentItemIdRef.current = visualItemId
+
   useEffect(() => {
+    // 新一轮：序号 +1 同时作废进行中的"换一张"请求
+    const req = ++visualReqRef.current
     let active = true
+    const isCurrent = (): boolean => active && visualReqRef.current === req
     setVisual(null)
     if (!visualItemId || !imagesEnabled) {
       setVisualLoading(false)
@@ -76,12 +85,16 @@ export default function ReviewPage(): JSX.Element {
     void api
       .vocabVisualGet({ text: visualText, translation: visualTranslation, sentence: visualSentence })
       .then((result) => {
-        if (active) setVisual(result)
+        if (isCurrent()) setVisual(result)
+      })
+      .catch(() => {
+        if (isCurrent()) setVisual(null)
       })
       .finally(() => {
-        if (active) setVisualLoading(false)
+        if (isCurrent()) setVisualLoading(false)
       })
     return () => {
+      // 换卡/卸载：作废本次请求（"换一张"的请求另按卡片 id 校验）
       active = false
     }
   }, [visualItemId, visualText, visualTranslation, visualSentence, imagesEnabled])
@@ -102,14 +115,25 @@ export default function ReviewPage(): JSX.Element {
   const done = total - queue.length
 
   const refreshVisual = (): void => {
+    const req = ++visualReqRef.current
+    const itemId = item.id
+    // 仍是同一张卡、且期间没有更新的请求，结果才可用
+    const isCurrent = (): boolean => visualReqRef.current === req && currentItemIdRef.current === itemId
     setVisualLoading(true)
     void api
       .vocabVisualGet(
         { text: item.text, translation: item.translation, sentence: item.sentence },
         true
       )
-      .then(setVisual)
-      .finally(() => setVisualLoading(false))
+      .then((result) => {
+        if (isCurrent()) setVisual(result)
+      })
+      .catch(() => {
+        /* 换图失败：保留当前图片 */
+      })
+      .finally(() => {
+        if (isCurrent()) setVisualLoading(false)
+      })
   }
 
   /** 结算当前卡片并移出队列 */

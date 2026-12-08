@@ -1,19 +1,10 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { HashRouter, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { api, SETTINGS_CHANGED_EVENT } from './api'
 import { applyTheme } from './theme'
 import { pullPrefsToSettings, syncEntitlementCache } from './lib/account-sync'
 import { usePersistentState } from './hooks/usePersistentState'
 import BrowsePage from './pages/BrowsePage'
-import FavoritesPage from './pages/FavoritesPage'
-import CuratedPage from './pages/CuratedPage'
-import VocabularyPage from './pages/VocabularyPage'
-import ReviewPage from './pages/ReviewPage'
-import ShadowingPage from './pages/ShadowingPage'
-import SettingsPage from './pages/SettingsPage'
-import ProfilePage from './pages/ProfilePage'
-import LocalPage from './pages/LocalPage'
-import ResourcesPage from './pages/ResourcesPage'
 import DownloadIcon from './components/icons/DownloadIcon'
 import TitleBar from './components/TitleBar'
 import SidebarToggleIcon from './components/SidebarToggleIcon'
@@ -25,6 +16,19 @@ import GearIcon from './components/icons/GearIcon'
 import CompassIcon from './components/icons/CompassIcon'
 import UserIcon from './components/icons/UserIcon'
 import LocalVideoIcon from './components/icons/LocalVideoIcon'
+
+// 浏览页常驻且是首屏，静态打包；其余页面按路由拆包，首次进入时才加载
+const FavoritesPage = lazy(() => import('./pages/FavoritesPage'))
+const CuratedPage = lazy(() => import('./pages/CuratedPage'))
+const VocabularyPage = lazy(() => import('./pages/VocabularyPage'))
+const ReviewPage = lazy(() => import('./pages/ReviewPage'))
+const ShadowingPage = lazy(() => import('./pages/ShadowingPage'))
+const SettingsPage = lazy(() => import('./pages/SettingsPage'))
+const ProfilePage = lazy(() => import('./pages/ProfilePage'))
+const LocalPage = lazy(() => import('./pages/LocalPage'))
+const ResourcesPage = lazy(() => import('./pages/ResourcesPage'))
+
+const PAGE_FALLBACK = <div className="page">加载中…</div>
 
 const NAV_ITEMS: { to: string; label: string; icon: JSX.Element; dividerBefore?: boolean }[] = [
   { to: '/browse', label: '浏览', icon: <PlayIcon /> },
@@ -39,7 +43,9 @@ const NAV_ITEMS: { to: string; label: string; icon: JSX.Element; dividerBefore?:
 
 /**
  * Browse 页常驻挂载；本地页首次访问后保留播放器，离开时仅暂停。
- * 仅当带着新的视频参数（/browse?v=...）进入时才重挂载加载新视频。
+ * 打开视频走"打开命令"（location.state 带 nonce，见 lib/open-video），
+ * BrowsePage 自己 loadURL，不再靠 key 重挂载（重挂载会丢 webview 历史，且同一视频再次打开无效）。
+ * 懒加载页面各自包一层 Suspense：加载中只影响该页，不会把常驻的浏览页/本地播放器换成 fallback。
  */
 function MainArea(): JSX.Element {
   const location = useLocation()
@@ -57,40 +63,43 @@ function MainArea(): JSX.Element {
   useEffect(() => {
     if (onLocal) setHasVisitedLocal(true)
   }, [onLocal])
-  const browseKeyRef = useRef(onBrowse ? location.search : '')
-  if (onBrowse && location.search && location.search !== browseKeyRef.current) {
-    browseKeyRef.current = location.search
-  }
-
   return (
     <main className="content">
       <div className="browse-holder" style={{ display: onBrowse ? 'flex' : 'none' }}>
-        <BrowsePage key={browseKeyRef.current} isActive={onBrowse} />
+        <BrowsePage isActive={onBrowse} />
       </div>
       {(hasVisitedCurated || onCurated) && (
         <div className="curated-holder" style={{ display: onCurated ? 'flex' : 'none' }}>
-          <CuratedPage isActive={onCurated} />
+          <Suspense fallback={PAGE_FALLBACK}>
+            <CuratedPage isActive={onCurated} />
+          </Suspense>
         </div>
       )}
       {(hasVisitedLocal || onLocal) && (
         <div className="local-holder" style={{ display: onLocal ? 'flex' : 'none' }}>
-          <LocalPage isActive={onLocal} openRequest={location.state ?? undefined} />
+          <Suspense fallback={PAGE_FALLBACK}>
+            <LocalPage isActive={onLocal} openRequest={location.state ?? undefined} />
+          </Suspense>
         </div>
       )}
       {(hasVisitedResources || onResources) && (
         <div className="resources-holder" style={{ display: onResources ? 'flex' : 'none' }}>
-          <ResourcesPage isActive={onResources} />
+          <Suspense fallback={PAGE_FALLBACK}>
+            <ResourcesPage isActive={onResources} />
+          </Suspense>
         </div>
       )}
       {!onBrowse && !onCurated && !onLocal && !onResources && (
-        <Routes>
-          <Route path="/favorites" element={<FavoritesPage />} />
-          <Route path="/vocabulary" element={<VocabularyPage />} />
-          <Route path="/review" element={<ReviewPage />} />
-          <Route path="/shadowing" element={<ShadowingPage />} />
-          <Route path="/profile" element={<ProfilePage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-        </Routes>
+        <Suspense fallback={PAGE_FALLBACK}>
+          <Routes>
+            <Route path="/favorites" element={<FavoritesPage />} />
+            <Route path="/vocabulary" element={<VocabularyPage />} />
+            <Route path="/review" element={<ReviewPage />} />
+            <Route path="/shadowing" element={<ShadowingPage />} />
+            <Route path="/profile" element={<ProfilePage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+          </Routes>
+        </Suspense>
       )}
     </main>
   )

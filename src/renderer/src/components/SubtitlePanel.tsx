@@ -14,7 +14,10 @@ export interface WordSelection {
 interface Props {
   cues: Cue[]
   windowed?: boolean
-  time: number
+  /** 播放时间（秒）；与 activeIdx 二选一 */
+  time?: number
+  /** 当前句序号（父组件已算好时直接传入，播放时钟不必触发本组件重渲染） */
+  activeIdx?: number
   hasCaptions: boolean
   onSeek: (t: number) => void
   onWordSelect: (sel: WordSelection) => void
@@ -28,7 +31,7 @@ interface Props {
   zhLoading: boolean
   onShowZhChange: (v: boolean) => void
   /** 已加入生词本的单词（小写），字幕中橙色高亮 */
-  knownWords: Set<string>
+  knownWords: ReadonlySet<string>
   savedTranslations: ReadonlyMap<string, string>
   /** 单句循环 */
   looping: boolean
@@ -47,7 +50,7 @@ interface RowProps {
   active: boolean
   showZh: boolean
   zh: string | null
-  knownWords: Set<string>
+  knownWords: ReadonlySet<string>
   savedTranslations: ReadonlyMap<string, string>
   onSeek: (t: number) => void
   onWord: (text: string, rect: DOMRect, sentence: string) => void
@@ -155,10 +158,11 @@ function ZhToolbar({
   )
 }
 
-export default function SubtitlePanel({
+function SubtitlePanel({
   cues,
   windowed = false,
-  time,
+  time = 0,
+  activeIdx: activeIdxProp,
   hasCaptions,
   onSeek,
   onWordSelect,
@@ -176,7 +180,7 @@ export default function SubtitlePanel({
   onZhOffset,
   onExport
 }: Props): JSX.Element {
-  const activeIdx = findActiveCueIndex(cues, time)
+  const activeIdx = activeIdxProp ?? findActiveCueIndex(cues, time)
   const activeRef = useRef<HTMLDivElement | null>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const virtualizer = useVirtualizer({
@@ -277,3 +281,6 @@ export default function SubtitlePanel({
     </div>
   )
 }
+
+/** memo：浏览页传 activeIdx 时，只有换句/字幕/生词变化才重渲染整个列表 */
+export default memo(SubtitlePanel)

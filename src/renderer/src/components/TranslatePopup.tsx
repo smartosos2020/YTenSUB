@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { speakWord } from '../speech'
-import { lemmatize } from '../lemma'
+import { lemmatize, loadLemmatizer } from '../lemma'
 import { TranslateResult, VocabItem } from '../../../shared/types'
 import TrashIcon from './icons/TrashIcon'
 import VolumeIcon from './icons/VolumeIcon'
@@ -51,6 +51,26 @@ export default function TranslatePopup({
   const [ctxTrans, setCtxTrans] = useState<string | 'loading' | null>(null)
   const [llmOn, setLlmOn] = useState(false)
   const ref = useRef<HTMLDivElement | null>(null)
+  // 延时关闭/复制提示的定时器：卸载时统一清掉。弹窗按 selection.text 做 key，
+  // 旧弹窗遗留的 1.2s 关闭倒计时不能关掉随后打开的新弹窗（并误触发恢复播放）
+  const aliveRef = useRef(true)
+  const timersRef = useRef<number[]>([])
+  const later = useCallback((fn: () => void, ms: number): void => {
+    if (!aliveRef.current) return
+    const id = window.setTimeout(() => {
+      timersRef.current = timersRef.current.filter((t) => t !== id)
+      fn()
+    }, ms)
+    timersRef.current.push(id)
+  }, [])
+  useEffect(() => {
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+      for (const id of timersRef.current) window.clearTimeout(id)
+      timersRef.current = []
+    }
+  }, [])
 
   useEffect(() => {
     api
@@ -102,7 +122,8 @@ export default function TranslatePopup({
 
   const add = useCallback(async (): Promise<void> => {
     if (!result || result === 'loading') return
-    // 统一存词元：running/ran 都归并到 run，高亮与复习按词元关联
+    // 统一存词元：running/ran 都归并到 run，高亮与复习按词元关联（词形库懒加载，落库前确保就绪）
+    await loadLemmatizer().catch(() => {})
     await api.vocabAdd({
       text: lemmatize(text),
       translation: result.translation,
@@ -112,9 +133,10 @@ export default function TranslatePopup({
       timestamp: Math.floor(time),
       sentence
     })
+    if (!aliveRef.current) return
     setSaved(true)
-    setTimeout(onClose, 1200)
-  }, [result, text, video.videoId, video.title, time, sentence, onClose])
+    later(onClose, 1200)
+  }, [result, text, video.videoId, video.title, time, sentence, onClose, later])
 
   // 设置项：翻译成功且未收藏时自动加入生词本
   useEffect(() => {
@@ -130,15 +152,16 @@ export default function TranslatePopup({
   const remove = async (): Promise<void> => {
     if (!savedItem) return
     await api.vocabRemove(savedItem.id)
+    if (!aliveRef.current) return
     setRemoved(true)
-    setTimeout(onClose, 1200)
+    later(onClose, 1200)
   }
 
   const copyTranslation = (): void => {
     if (!result || result === 'loading') return
     void navigator.clipboard.writeText(result.translation).then(() => {
       setCopied(true)
-      setTimeout(() => setCopied(false), 1200)
+      later(() => setCopied(false), 1200)
     })
   }
 

@@ -5,6 +5,7 @@ import '@mantine/core/styles.css'
 import App from './App'
 import { api, SETTINGS_CHANGED_EVENT } from './api'
 import { resolveTheme } from './theme'
+import { loadLemmatizer } from './lemma'
 import './styles.css'
 
 // Mantine 主题：主色用应用 accent 绿（夜间荧光绿），字体跟随界面等宽
@@ -60,3 +61,6 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <Root />
   </React.StrictMode>
 )
+
+// 词形库（约 3MB）单独成块：首屏渲染排队后立即后台加载，就绪后字幕高亮自动按词元重算
+void loadLemmatizer().catch(() => {})

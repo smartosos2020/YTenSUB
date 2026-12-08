@@ -11,6 +11,9 @@ import { CefrLevel } from '../../../shared/types'
 export async function syncEntitlementCache(token: string): Promise<CachedEntitlement | null> {
   try {
     const { entitlement } = await fetchEntitlement(token)
+    // 请求期间已登出/换号：结果属于旧会话，不得写回缓存（否则登出后仍继承付费档）
+    const auth: AuthSession | null = await api.authGet()
+    if (auth?.token !== token) return null
     const cached = cacheEntitlement(entitlement, Date.now())
     await api.entitlementSet(cached)
     return cached

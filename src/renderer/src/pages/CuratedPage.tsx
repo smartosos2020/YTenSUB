@@ -23,6 +23,7 @@ import DotsIcon from '../components/icons/DotsIcon'
 import RocketIcon from '../components/icons/RocketIcon'
 import RefreshIcon from '../components/icons/RefreshIcon'
 import { fmtDuration, hueOf } from '../lib/format'
+import { openVideoInBrowse } from '../lib/open-video'
 
 /** 精选页：按自评水平 + 兴趣标签从本地内容库推荐视频；免费档每日前 FREE_DAILY_QUOTA 部，付费档不限 */
 interface Props {
@@ -131,11 +132,21 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
         : creators,
     [creators, creatorQuery]
   )
-  const creatorCount = (c: string | null): number =>
-    c === null ? videos.length : videos.filter((v) => v.channel === c).length
+  // 计数与头像预先建表：渲染（含创作者搜索每次按键）只查表，不再按创作者逐个扫全库
+  const creatorCounts = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const v of videos) if (v.channel) m.set(v.channel, (m.get(v.channel) ?? 0) + 1)
+    return m
+  }, [videos])
   // 收藏夹里同频道有头像就复用，更有辨识度
-  const creatorAvatar = (c: string): string | null =>
-    favs.find((f) => f.channel === c && f.avatar)?.avatar ?? null
+  const creatorAvatars = useMemo(() => {
+    const m = new Map<string, string>()
+    for (const f of favs) if (f.channel && f.avatar && !m.has(f.channel)) m.set(f.channel, f.avatar)
+    return m
+  }, [favs])
+  const creatorCount = (c: string | null): number =>
+    c === null ? videos.length : (creatorCounts.get(c) ?? 0)
+  const creatorAvatar = (c: string): string | null => creatorAvatars.get(c) ?? null
   // 当天日期做种子：同一天推荐稳定，明天换新；按 24 部一批翻页轮换
   const dateSeed = new Date().toISOString().slice(0, 10)
   // 分页：0 基页码；筛选条件变化时自动回第 1 页
@@ -206,7 +217,7 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
         zh: null
       }).catch(() => {})
     }
-    navigate(`/browse?v=${encodeURIComponent(v.videoId)}`)
+    openVideoInBrowse(navigate, v.videoId)
   }
 
   return (
@@ -247,7 +258,7 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
               title={c}
               onClick={() => setCreatorFilter(c)}
             >
-              {creatorAvatar(c) ? (
+              {creatorAvatars.has(c) ? (
                 <img className="creator-avatar" src={creatorAvatar(c)!} alt="" />
               ) : (
                 <span className="creator-avatar creator-initial" style={{ background: `hsl(${hueOf(c)} 45% 40%)` }}>

@@ -1,5 +1,6 @@
 import { RefObject, useEffect, useState } from 'react'
-import { ALL_FORMATS, AudioBufferSink, Input, UrlSource } from 'mediabunny'
+// mediabunny 只在需要检查/兼容音轨时动态加载（见 initialize），不进主包；这里只引类型
+import type { AudioBufferSink, Input, UrlSource } from 'mediabunny'
 
 export type LocalAudioState =
   | { kind: 'idle'; label: string }
@@ -156,6 +157,10 @@ export function useLocalAudioFallback(
     const initialize = async (): Promise<void> => {
       setState({ kind: 'checking', label: '检查音轨…' })
       try {
+        // 每个 await 之后都要检查 disposed：清理函数可能已在等待期间运行，
+        // 此后再建 AudioContext / 给复用的 <video> 挂监听 / 起定时器都会泄漏到下一个视频
+        const { ALL_FORMATS, AudioBufferSink, Input, UrlSource } = await import('mediabunny')
+        if (disposed) return
         input = new Input({
           source: new UrlSource(mediaUrl, {
             maxCacheSize: 12 * 1024 * 1024,
@@ -195,9 +200,12 @@ export function useLocalAudioFallback(
           registerAc3Decoder()
         }
         if (disposed) return
-        if (!(await track.canDecode())) throw new Error(`${codecLabel(codec)} 解码器不可用`)
+        const decodable = await track.canDecode()
+        if (disposed) return
+        if (!decodable) throw new Error(`${codecLabel(codec)} 解码器不可用`)
 
         const sampleRate = await track.getSampleRate()
+        if (disposed) return
         context = new AudioContext(sampleRate ? { sampleRate } : undefined)
         gain = context.createGain()
         gain.connect(context.destination)

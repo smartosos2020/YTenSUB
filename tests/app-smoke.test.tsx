@@ -39,6 +39,8 @@ const apiMock = {
   translateContext: vi.fn(async () => null),
   syncStart: vi.fn(async () => null),
   syncStop: vi.fn(async () => {}),
+  syncRotateToken: vi.fn(async () => null),
+  statsGet: vi.fn(async () => ({})),
   captionsFetchText: vi.fn(async () => null),
   captionsGetCache: vi.fn(async () => null),
   captionsPutCache: vi.fn(async () => {}),
@@ -82,6 +84,15 @@ if (!window.matchMedia) {
   })) as unknown as typeof window.matchMedia
 }
 
+// jsdom 没有 ResizeObserver（设置页的 Mantine SegmentedControl 需要）
+if (!('ResizeObserver' in globalThis)) {
+  ;(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  }
+}
+
 vi.mock('../src/renderer/src/hooks/useLocalAudioFallback', () => ({
   useLocalAudioFallback: () => ({ kind: 'idle' })
 }))
@@ -107,7 +118,9 @@ describe('App 冒烟', () => {
   it('切换菜单只暂停本地视频，返回后保留同一个播放器、进度和字幕', async () => {
     const view = render(<MantineProvider><App /></MantineProvider>)
     await act(async () => { fireEvent.click(view.getByRole('link', { name: '本地' })) })
-    await act(async () => { fireEvent.click(view.getByRole('button', { name: '打开视频' })) })
+    // 本地页按路由懒加载：等页面块加载完再点
+    const openButton = await view.findByRole('button', { name: '打开视频' })
+    await act(async () => { fireEvent.click(openButton) })
     fireEvent.click(view.getByRole('button', { name: /开始播放/ }))
     const video = view.container.querySelector('video')!
     let paused = false
@@ -172,5 +185,92 @@ describe('App 冒烟', () => {
     fireEvent.keyDown(document.body, { key: ' ' })
     expect(webview.executeJavaScript).toHaveBeenCalledTimes(1)
     view.unmount()
+  })
+
+  it('同一视频再次从收藏打开：webview 重新加载该视频，且不重挂载（保留 webview 历史）', async () => {
+    const favA = {
+      videoId: 'AAAAAAAAAAA', title: 'Video A', channel: 'Ch', thumbnail: '',
+      folderId: null, addedAt: 0, level: 'B1'
+    }
+    apiMock.favList.mockImplementation(async () => [favA] as never[])
+    try {
+      const view = render(<MantineProvider><App /></MantineProvider>)
+      await act(async () => { await Promise.resolve() })
+      const webview = view.container.querySelector('webview') as unknown as HTMLElement
+      let currentUrl = 'https://www.youtube.com/'
+      const loadURL = vi.fn(async (url: string) => { currentUrl = url })
+      Object.assign(webview, {
+        loadURL,
+        getURL: () => currentUrl,
+        isLoading: () => false,
+        insertCSS: vi.fn(async () => ''),
+        executeJavaScript: vi.fn(async () => undefined)
+      })
+      await act(async () => { webview.dispatchEvent(new Event('dom-ready')) })
+
+      const openFromFavorites = async (): Promise<void> => {
+        await act(async () => { fireEvent.click(view.getByRole('link', { name: '收藏' })) })
+        const title = await view.findByText('Video A')
+        await act(async () => { fireEvent.click(title) })
+      }
+
+      await openFromFavorites()
+      expect(loadURL).toHaveBeenCalledTimes(1)
+      expect(loadURL).toHaveBeenLastCalledWith('https://www.youtube.com/watch?v=AAAAAAAAAAA')
+
+      // 在 YouTube 里点了推荐视频 B，地址栏查询串仍是 ?v=A：再次打开 A 必须重新加载
+      currentUrl = 'https://www.youtube.com/watch?v=BBBBBBBBBBB'
+      await openFromFavorites()
+      expect(loadURL).toHaveBeenCalledTimes(2)
+      expect(loadURL).toHaveBeenLastCalledWith('https://www.youtube.com/watch?v=AAAAAAAAAAA')
+      expect(view.container.querySelector('webview')).toBe(webview)
+
+      // 正在看 A 时再点 A：不重载、不打断播放
+      await openFromFavorites()
+      expect(loadURL).toHaveBeenCalledTimes(2)
+      view.unmount()
+    } finally {
+      apiMock.favList.mockImplementation(async () => [])
+    }
+  })
+
+  it('设置页只回写变化的键：不覆盖别处改过的设置，文本框失焦才写盘', async () => {
+    window.location.hash = '/settings'
+    try {
+      const view = render(<MantineProvider><App /></MantineProvider>)
+      const proxy = await view.findByPlaceholderText(/留空 = 直连/)
+      await act(async () => { await Promise.resolve() })
+      apiMock.settingsSet.mockClear()
+
+      // 主进程设置存储：settingsSet 按补丁合并（与 store.setSettings 一致）
+      let stored = { ...DEFAULT_SETTINGS }
+      apiMock.settingsGet.mockImplementation(async () => ({ ...stored }))
+      apiMock.settingsSet.mockImplementation(async (patch: unknown) => {
+        stored = { ...stored, ...(patch as Partial<typeof stored>) }
+        return stored
+      })
+      // 标题栏字幕开关在别处改了设置：设置页收到广播刷新，不会再把旧快照整份写回
+      stored = { ...stored, showCaptions: false }
+      await act(async () => { window.dispatchEvent(new Event('ytensub:settings-changed')) })
+      await act(async () => { fireEvent.click(view.getByRole('button', { name: /白天/ })) })
+      expect(apiMock.settingsSet).toHaveBeenCalledTimes(1)
+      expect(apiMock.settingsSet).toHaveBeenLastCalledWith({ theme: 'day' })
+
+      // 逐字输入代理：不逐键写盘（避免半截代理地址被反复应用），失焦后一次写入
+      for (const value of ['1', '127', '127.0.0.1:7890']) {
+        fireEvent.change(proxy, { target: { value } })
+      }
+      expect(apiMock.settingsSet).toHaveBeenCalledTimes(1)
+      await act(async () => { fireEvent.blur(proxy) })
+      expect(apiMock.settingsSet).toHaveBeenCalledTimes(2)
+      expect(apiMock.settingsSet).toHaveBeenLastCalledWith({ proxy: '127.0.0.1:7890' })
+      expect((proxy as HTMLInputElement).value).toBe('127.0.0.1:7890')
+      expect(stored.showCaptions).toBe(false)
+      expect(stored.proxy).toBe('127.0.0.1:7890')
+      view.unmount()
+    } finally {
+      apiMock.settingsGet.mockImplementation(async () => ({ ...DEFAULT_SETTINGS }))
+      apiMock.settingsSet.mockImplementation(async (p: unknown) => p)
+    }
   })
 })
