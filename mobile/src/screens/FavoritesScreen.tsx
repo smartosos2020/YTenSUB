@@ -31,7 +31,7 @@ export default function FavoritesScreen({ onOpenVideo }: Props): React.JSX.Eleme
         numColumns={2}
         columnWrapperStyle={styles.row}
         ListEmptyComponent={
-          <Text style={styles.empty}>{error || '还没有收藏，浏览视频时点右下角星标'}</Text>
+          <Text style={styles.empty}>{error || '还没有收藏，观看视频时点右上角星标'}</Text>
         }
         renderItem={({ item }) => (
           <TouchableOpacity

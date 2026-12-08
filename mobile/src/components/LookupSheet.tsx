@@ -184,8 +184,17 @@ export function LookupSheet({ session, videoId, videoTitle, vocab, onVocabChange
           paddingBottom: 18 + insets.bottom
         }}
       >
+        {/* 第一行只放单词和关闭，避免短词也被发音按钮挤成省略号 */}
         <View style={styles.row}>
-          <Text style={[styles.word, { color: p.fg }]} numberOfLines={1}>{word}</Text>
+          <Text style={[styles.word, { color: p.fg }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+            {word}
+          </Text>
+          <View style={styles.flex} />
+          <TouchableOpacity accessibilityLabel="关闭" style={styles.close} onPress={() => sheetRef.current?.close()}>
+            <X size={20} color={p.fg2} />
+          </TouchableOpacity>
+        </View>
+        <View style={[styles.row, styles.speakRow]}>
           {phonetic ? <Text style={[styles.phonetic, { color: p.fg2 }]} numberOfLines={1}>[{phonetic}]</Text> : null}
           <View style={styles.flex} />
           <TouchableOpacity accessibilityLabel="慢速发音" style={[styles.chip, { borderColor: p.line2 }]} onPress={() => speak(0.6)}>
@@ -195,9 +204,6 @@ export function LookupSheet({ session, videoId, videoTitle, vocab, onVocabChange
           <TouchableOpacity accessibilityLabel="正常发音" style={[styles.chip, { borderColor: p.line2 }]} onPress={() => speak(1.0)}>
             <Volume2 size={14} color={p.fg2} />
             <Text style={[styles.chipText, { color: p.fg2 }]}>正常</Text>
-          </TouchableOpacity>
-          <TouchableOpacity accessibilityLabel="关闭" style={styles.close} onPress={() => sheetRef.current?.close()}>
-            <X size={20} color={p.fg2} />
           </TouchableOpacity>
         </View>
         {result !== 'loading' && result ? (
@@ -237,7 +243,7 @@ export function LookupSheet({ session, videoId, videoTitle, vocab, onVocabChange
           disabled={mainDisabled}
           onPress={() => void (removing ? remove() : save())}
         >
-          <Text style={[styles.mainText, { color: p.accentText }]}>{mainLabel}</Text>
+          <Text style={[styles.mainText, { color: '#FFFFFF' }]}>{mainLabel}</Text>
         </TouchableOpacity>
         <View style={styles.secondary}>
           {hasCue ? (
@@ -269,6 +275,7 @@ const styles = StyleSheet.create({
   phonetic: { fontSize: 14, flexShrink: 1 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderRadius: 14, paddingHorizontal: 9, paddingVertical: 5 },
   chipText: { fontSize: 12 },
+  speakRow: { marginTop: 6 },
   close: { padding: 4 },
   tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 },
   tag: { borderWidth: 1, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2 },

@@ -24,7 +24,7 @@ export function SentenceCapsule({ state, disabled, onPrev, onToggleLoop, onToggl
   const { p } = useTheme()
   const dim = disabled ? 0.4 : 1
   return (
-    <View style={[styles.capsule, { backgroundColor: p.glass, borderColor: p.line }]}>
+    <View style={[styles.capsule, { backgroundColor: p.elev, borderColor: p.line2 }]}>
       <TouchableOpacity accessibilityLabel="上一句" disabled={disabled} onPress={onPrev} activeOpacity={0.7} style={[styles.btn, { opacity: dim }]}>
         <SkipBack size={20} color={p.fg} />
       </TouchableOpacity>
@@ -62,7 +62,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2
+    gap: 2,
+    // 浮在字幕文字上：不透明底 + 投影，避免底下的字透出来（安卓没有毛玻璃）
+    elevation: 6,
+    shadowColor: '#000',
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 }
   },
   btn: { height: 40, minWidth: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   rateBtn: { paddingHorizontal: 8, minWidth: 52 },

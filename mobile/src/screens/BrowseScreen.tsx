@@ -736,7 +736,8 @@ const styles = StyleSheet.create({
   },
   fab: {
     position: 'absolute',
-    top: 8,
+    // 让开 YouTube 顶栏（约 60dp，右端是登录 / 头像按钮）
+    top: 64,
     right: 8,
     width: 36,
     height: 36,
