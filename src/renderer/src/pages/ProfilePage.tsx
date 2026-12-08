@@ -71,6 +71,8 @@ function PlanBadge({ plan }: { plan: Plan }): JSX.Element {
 export default function ProfilePage(): JSX.Element {
   const [auth, setAuth] = useState<AuthSession | null>(null)
   const [entitlement, setEntitlement] = useState<Entitlement | null>(null)
+  // 权益在线获取失败（未拿到过结果）：不再显示加载占位，改为「获取失败」
+  const [entFailed, setEntFailed] = useState(false)
   const [authEmail, setAuthEmail] = useState('')
   const [authCode, setAuthCode] = useState('')
   const [codeSending, setCodeSending] = useState(false)
@@ -128,6 +130,7 @@ export default function ProfilePage(): JSX.Element {
           })
           .catch((e) => {
             if (current() && aliveRef.current) {
+              setEntFailed(true)
               toast.error(errText(e))
             }
           })
@@ -198,7 +201,10 @@ export default function ProfilePage(): JSX.Element {
       setEntitlement(r.entitlement)
       toast.success('权益已刷新')
     } catch (e) {
-      if (current() && aliveRef.current) toast.error(errText(e))
+      if (current() && aliveRef.current) {
+        setEntFailed(true)
+        toast.error(errText(e))
+      }
     } finally {
       if (aliveRef.current) setEntRefreshing(false)
     }
@@ -236,6 +242,7 @@ export default function ProfilePage(): JSX.Element {
     await api.entitlementSet(null)
     setAuth(null)
     setEntitlement(null)
+    setEntFailed(false)
     setCachedEnt(null)
     setAuthCode('')
     setCardCode('')
@@ -363,6 +370,8 @@ export default function ProfilePage(): JSX.Element {
                     当前权益
                     {entitlement ? (
                       <PlanBadge plan={entitlement.plan} />
+                    ) : entFailed ? (
+                      <span className="text-xs text-fg-3">获取失败</span>
                     ) : (
                       <Skeleton className="h-5 w-12 rounded-full" aria-label="正在获取权益" />
                     )}

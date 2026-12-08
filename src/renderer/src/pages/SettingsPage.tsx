@@ -1287,9 +1287,10 @@ export default function SettingsPage(): JSX.Element {
           <h3 className="text-[15px] font-semibold text-fg">字幕预览</h3>
           <span className="text-xs text-fg-3">实时预览</span>
         </div>
-        <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-panel p-3">
-          {/* 真实字幕浮层组件：文本固定，点词/翻译弹窗与浏览页行为一致；字号调整不撑大舞台 */}
-          <div className="relative flex h-[240px] flex-col items-center justify-center overflow-hidden rounded-md bg-black px-4 py-6">
+        <div className="flex min-h-0 flex-1 flex-col gap-2.5 rounded-lg border border-line bg-panel p-3">
+          {/* 真实字幕浮层组件：文本固定，点词/翻译弹窗与浏览页行为一致；
+              舞台撑满右栏高度，大字号也放得下，字号调整不改变舞台高度 */}
+          <div className="relative flex min-h-[240px] flex-1 flex-col items-center justify-center overflow-hidden rounded-md bg-black px-4 py-6">
             <CaptionOverlay
               cues={SAMPLE_CUES}
               time={1}

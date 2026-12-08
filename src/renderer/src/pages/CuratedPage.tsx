@@ -164,8 +164,11 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
   // 分页：0 基页码；筛选条件变化时自动回第 1 页
   const [page, setPage] = useState(0)
   useEffect(() => setPage(0), [level, tags, creatorFilter, videos, q])
-  // 翻页后卡片区回到顶部
-  useEffect(() => gridRef.current?.scrollTo({ top: 0 }), [page])
+  // 翻页后卡片区回到顶部（花括号不可省：新版 Chromium 的 scrollTo 返回 Promise，
+  // 被 effect 当返回值时 React 会把它当清理函数调用，整个界面崩成空白）
+  useEffect(() => {
+    gridRef.current?.scrollTo({ top: 0 })
+  }, [page])
   const ranked = useMemo(() => {
     // 硬筛选：创作者 + 搜索 + 难度（选中时只出该档）+ 标签（多选"或"），再按推荐排序
     const pool = videos.filter((v) => {

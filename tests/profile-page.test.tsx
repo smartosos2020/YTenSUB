@@ -69,6 +69,16 @@ describe('我的页', () => {
     expect(view.queryByRole('region', { name: '会员' })).toBeNull()
   })
 
+  it('权益获取失败：不再显示加载占位，改为「获取失败」并 Toast 提示', async () => {
+    apiMock.authGet.mockResolvedValue({ email: 'me@x.io', token: 't' })
+    authApi.fetchEntitlement.mockRejectedValue(new Error('network'))
+    const view = await mount()
+    const member = view.getByRole('region', { name: '会员' })
+    expect(within(member).getByText('获取失败')).toBeTruthy()
+    expect(within(member).queryByLabelText('正在获取权益')).toBeNull()
+    expect(toastMock.error).toHaveBeenCalled()
+  })
+
   it('免费档不能提交自定义频道，提示升级', async () => {
     apiMock.authGet.mockResolvedValue({ email: 'me@x.io', token: 't' })
     authApi.fetchEntitlement.mockResolvedValue({ entitlement: { plan: 'free', expiresAt: null } })

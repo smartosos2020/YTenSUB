@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState, type JSX } from 'react'
+import { Suspense, lazy, useEffect, useRef, useState, type CSSProperties, type JSX } from 'react'
 import { Loader2 } from 'lucide-react'
 import { Toaster } from 'sonner'
 import { HashRouter, Route, Routes, useLocation } from 'react-router-dom'
@@ -24,6 +24,13 @@ const LocalPage = lazy(() => import('./pages/LocalPage'))
 const ResourcesPage = lazy(() => import('./pages/ResourcesPage'))
 
 /** 页面块加载中：居中转圈（不出现裸的"加载中…"文字） */
+// Toast 配色跟随应用主题：sonner 默认浅色，改读设计变量后夜间/白天自动切换
+const TOASTER_COLORS = {
+  '--normal-bg': 'var(--yt-elev)',
+  '--normal-text': 'var(--yt-fg)',
+  '--normal-border': 'var(--yt-line-2)'
+} as CSSProperties
+
 const PAGE_FALLBACK = (
   <div className="ui-v2 flex min-h-0 flex-1 items-center justify-center bg-app text-fg-3">
     <Loader2 className="size-5 animate-spin" aria-label="加载中" />
@@ -237,7 +244,7 @@ export default function App(): JSX.Element {
           </div>
         </div>
         <div className="ui-v2">
-          <Toaster position="bottom-center" />
+          <Toaster position="bottom-center" style={TOASTER_COLORS} />
         </div>
       </TooltipProvider>
     </HashRouter>
