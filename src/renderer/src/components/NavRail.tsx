@@ -7,7 +7,6 @@ import {
   HardDrive,
   Layers,
   Play,
-  RefreshCw,
   Settings,
   Star,
   User
@@ -21,6 +20,10 @@ export type UpdateState = 'none' | 'downloading' | 'downloaded' | 'error'
 interface Props {
   dueCount: number
   update: { state: UpdateState; pct: number; onClick(): void }
+  /** 应用版本号（不含 v） */
+  version: string
+  /** 手动检查更新的瞬时提示，空串不显示 */
+  hint: string
   /** 整栏收起（宽度过渡到 0） */
   collapsed: boolean
   /** 外框宽度过渡结束：App 用来收尾浏览页宽度的过渡处理 */
@@ -30,12 +33,12 @@ interface Props {
 const GROUPS: { to: string; label: string; icon: ReactNode }[][] = [
   [
     { to: '/browse', label: '浏览', icon: <Play /> },
-    { to: '/local', label: '本地', icon: <HardDrive /> },
-    { to: '/resources', label: '资源', icon: <Download /> }
-  ],
-  [
     { to: '/curated', label: '精选', icon: <Compass /> },
     { to: '/favorites', label: '收藏', icon: <Star /> }
+  ],
+  [
+    { to: '/resources', label: '资源', icon: <Download /> },
+    { to: '/local', label: '本地', icon: <HardDrive /> }
   ],
   [
     { to: '/vocabulary', label: '生词', icon: <BookOpen /> },
@@ -52,56 +55,72 @@ const RAIL_ITEM_CLASS = cn(
   'text-fg-2 hover:bg-hover aria-[current=page]:bg-brand-soft aria-[current=page]:text-brand-text'
 )
 
-/** 圆形更新按钮：下载中用 --pct 灌水填充（沿用旧版做法），就绪/失败可点击 */
-function UpdateButton({ state, pct, onClick }: Props['update']): JSX.Element {
-  const label =
-    state === 'downloaded'
-      ? '更新已就绪，点击重启安装'
-      : state === 'error'
-        ? '更新失败，点击重试'
-        : `正在下载更新… ${pct}%`
+/** 版本按钮：一个按钮承载更新状态。下载中用 --pct 灌水填充（沿用旧版做法），就绪/失败/空闲都可点击 */
+function VersionButton({
+  update,
+  version,
+  hint
+}: Pick<Props, 'update' | 'version' | 'hint'>): JSX.Element {
+  const { state, pct, onClick } = update
+  const tip =
+    state === 'downloading'
+      ? `正在下载更新… ${pct}%`
+      : state === 'downloaded'
+        ? '更新已就绪，点击重启安装'
+        : state === 'error'
+          ? '更新失败，点击重试'
+          : '点击检查更新'
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          aria-label={label}
-          aria-disabled={state === 'downloading'}
-          onClick={() => {
-            if (state !== 'downloading') onClick()
-          }}
-          style={
-            state === 'downloading'
-              ? ({
-                  '--pct': pct,
-                  backgroundImage:
-                    'linear-gradient(to right, var(--accent-dim) calc(var(--pct, 0) * 1%), transparent 0)'
-                } as CSSProperties)
-              : undefined
-          }
-          className={cn(
-            'mb-1 flex size-[30px] items-center justify-center rounded-full border outline-none transition-colors duration-150 [&_svg]:size-[15px]',
-            FOCUS_RING,
-            state === 'downloaded' && 'border-transparent bg-ok text-white',
-            state === 'error' && 'border-transparent bg-danger-soft text-danger',
-            state === 'downloading' && 'cursor-default border-line-2 text-fg-2'
-          )}
-        >
-          <RefreshCw />
-        </button>
-      </TooltipTrigger>
-      <TooltipContent side="right" sideOffset={6}>
-        {label}
-      </TooltipContent>
-    </Tooltip>
+    <div className="mt-1 flex w-full flex-col items-center gap-0.5 px-1">
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            aria-disabled={state === 'downloading'}
+            onClick={() => {
+              if (state !== 'downloading') onClick()
+            }}
+            style={
+              state === 'downloading' || state === 'downloaded'
+                ? ({
+                    '--pct': state === 'downloaded' ? 100 : pct,
+                    backgroundImage:
+                      'linear-gradient(to right, var(--accent-dim) calc(var(--pct, 0) * 1%), transparent 0)'
+                  } as CSSProperties)
+                : undefined
+            }
+            className={cn(
+              'w-full truncate rounded-md border border-transparent px-1 py-0.5 text-[11px] leading-tight outline-none transition-colors duration-150',
+              FOCUS_RING,
+              state === 'error'
+                ? 'border-danger text-danger'
+                : state === 'downloading' || state === 'downloaded'
+                  ? 'text-fg'
+                  : 'text-fg-3 hover:text-fg',
+              state === 'downloading' && 'cursor-default'
+            )}
+          >
+            {state === 'downloaded' ? '新版就绪' : `v${version}`}
+          </button>
+        </TooltipTrigger>
+        <TooltipContent side="right" sideOffset={6}>
+          {tip}
+        </TooltipContent>
+      </Tooltip>
+      {hint && (
+        <span className="w-full text-center text-[11px] leading-tight break-words text-fg-3 select-none">
+          {hint}
+        </span>
+      )}
+    </div>
   )
 }
 
 /**
- * 桌面侧栏：64px，三组入口 + 底部更新 / 设置 / 我的。
+ * 桌面侧栏：64px，三组入口 + 底部设置 / 我的 / 版本按钮。
  * 外框负责宽度过渡（64px ↔ 0）；收起时内容 invisible，不可聚焦。
  */
-export default function NavRail({ dueCount, update, collapsed, onTransitionEnd }: Props): JSX.Element {
+export default function NavRail({ dueCount, update, version, hint, collapsed, onTransitionEnd }: Props): JSX.Element {
   const badge = dueCount > 0 ? formatBadge(dueCount) : ''
   return (
     <div
@@ -137,7 +156,6 @@ export default function NavRail({ dueCount, update, collapsed, onTransitionEnd }
           </div>
         ))}
         <div className="flex-1" />
-        {update.state !== 'none' && <UpdateButton {...update} />}
         <Tooltip>
           <TooltipTrigger asChild>
             <NavLink
@@ -170,6 +188,7 @@ export default function NavRail({ dueCount, update, collapsed, onTransitionEnd }
             我的
           </TooltipContent>
         </Tooltip>
+        <VersionButton update={update} version={version} hint={hint} />
       </nav>
     </div>
   )

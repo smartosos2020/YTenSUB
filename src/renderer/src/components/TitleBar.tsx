@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type JSX, type KeyboardEvent, type ReactElement } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
+  ArrowRight,
   Captions,
   ChevronLeft,
   ChevronRight,
@@ -97,16 +98,19 @@ export default function TitleBar({
     }, 0)
   }
 
+  /** 回车 / 点「打开」共用：非浏览页先切过去；空输入只切页，不重新打开首页 */
+  const submitAddress = (value: string): void => {
+    if (!onBrowse) navigate('/browse')
+    if (value.trim() !== '') browseActions()?.open(value)
+    setDraft(null)
+    inputRef.current?.blur()
+  }
+
   const onAddressKeyDown = (e: KeyboardEvent<HTMLInputElement>): void => {
     if (e.nativeEvent.isComposing) return
     if (e.key === 'Enter') {
       e.preventDefault()
-      const value = e.currentTarget.value
-      if (!onBrowse) navigate('/browse')
-      // 空输入只切到浏览页，不重新打开首页
-      if (value.trim() !== '') browseActions()?.open(value)
-      setDraft(null)
-      e.currentTarget.blur()
+      submitAddress(e.currentTarget.value)
     } else if (e.key === 'Escape') {
       setDraft(null)
       e.currentTarget.blur()
@@ -205,6 +209,18 @@ export default function TitleBar({
               showTitle && draft === null ? 'font-semibold text-fg' : 'text-fg-2'
             )}
           />
+          <Tip label="打开">
+            <button
+              type="button"
+              aria-label="打开"
+              // 阻止 mousedown 抢走输入框焦点，免得 blur 先清掉草稿
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => submitAddress(address)}
+              className="inline-flex size-5 shrink-0 items-center justify-center rounded-[6px] text-fg-3 outline-none transition-colors duration-150 [-webkit-app-region:no-drag] hover:bg-hover-2 hover:text-fg focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-3.5"
+            >
+              <ArrowRight />
+            </button>
+          </Tip>
         </label>
       </div>
 

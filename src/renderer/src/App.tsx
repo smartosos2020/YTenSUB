@@ -97,6 +97,10 @@ export default function App(): JSX.Element {
     'none' | 'downloading' | 'downloaded' | 'error'
   >('none')
   const [updatePct, setUpdatePct] = useState(0)
+  const [appVersion, setAppVersion] = useState('')
+  const [checkHint, setCheckHint] = useState('')
+  const checkHintRef = useRef('')
+  const checkTimerRef = useRef<number | null>(null)
   const dueCount = useDueCount()
 
   const toggleSidebar = (): void => {
@@ -112,6 +116,27 @@ export default function App(): JSX.Element {
       }, 260)
     }
     setCollapsed(!collapsed)
+  }
+
+  /** 点版本号手动检查更新：瞬时反馈 3 秒后自动消隐 */
+  const manualCheck = async (): Promise<void> => {
+    if (checkHintRef.current === '检查中…') return
+    const show = (text: string): void => {
+      checkHintRef.current = text
+      setCheckHint(text)
+    }
+    show('检查中…')
+    let r: string
+    try {
+      r = await api.updateCheck()
+    } catch {
+      r = 'failed'
+    }
+    // 'available' 由 onUpdateAvailable 事件接管；'latest' 时清掉失败态
+    if (r === 'latest') setUpdateState((s) => (s === 'error' ? 'none' : s))
+    show(r === 'available' ? '发现新版本' : r === 'latest' ? '已是最新' : '检查失败')
+    if (checkTimerRef.current) window.clearTimeout(checkTimerRef.current)
+    checkTimerRef.current = window.setTimeout(() => show(''), 3000)
   }
 
   const finishSidebarResize = (event: React.TransitionEvent<HTMLElement>): void => {
@@ -144,6 +169,7 @@ export default function App(): JSX.Element {
   }, [])
 
   useEffect(() => {
+    void api.appVersion().then((v) => setAppVersion(String(v)))
     const offAvailable = api.onUpdateAvailable(() => {
       setUpdateState('downloading')
       setUpdatePct(0)
@@ -189,19 +215,14 @@ export default function App(): JSX.Element {
               dueCount={dueCount}
               collapsed={collapsed}
               onTransitionEnd={finishSidebarResize}
+              version={appVersion}
+              hint={checkHint}
               update={{
                 state: updateState,
                 pct: updatePct,
                 onClick: () => {
                   if (updateState === 'downloaded') api.updateInstall()
-                  else
-                    void api
-                      .updateCheck()
-                      .then((r) => {
-                        // 'available' 由 onUpdateAvailable 事件接管；失败保持 error
-                        if (r === 'latest') setUpdateState('none')
-                      })
-                      .catch(() => {})
+                  else void manualCheck()
                 }
               }}
             />

@@ -370,23 +370,56 @@ describe('App 冒烟', () => {
     view.unmount()
   })
 
-  it('更新按钮只在有更新时出现，设置入口与我的入口始终在', async () => {
-    let onAvail: () => void = () => {}
-    apiMock.onUpdateAvailable.mockImplementation(((cb: () => void) => {
-      onAvail = cb
-      return () => {}
-    }) as never)
+  it('版本按钮显示版本号；点击手动检查：已是最新、重复点击被忽略、3 秒后消隐', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       const view = render(<MantineProvider><App /></MantineProvider>)
       await act(async () => { await Promise.resolve() })
-      expect(view.queryByRole('button', { name: /更新/ })).toBeNull()
-      expect(view.getByRole('link', { name: '设置' })).toBeTruthy()
-      expect(view.getByRole('link', { name: '我的' })).toBeTruthy()
+      const btn = view.getByRole('button', { name: 'v0.0.0-test' })
+      let resolve: (v: 'latest') => void = () => {}
+      apiMock.updateCheck.mockImplementationOnce(() => new Promise((r) => { resolve = r as never }) as never)
+      await act(async () => { fireEvent.click(btn) })
+      expect(view.getByText('检查中…')).toBeTruthy()
+      await act(async () => { fireEvent.click(btn) })
+      expect(apiMock.updateCheck).toHaveBeenCalledTimes(1)
+      await act(async () => { resolve('latest') })
+      expect(view.getByText('已是最新')).toBeTruthy()
+      await act(async () => { vi.advanceTimersByTime(3000) })
+      expect(view.queryByText('已是最新')).toBeNull()
+      apiMock.updateCheck.mockRejectedValueOnce(new Error('x'))
+      await act(async () => { fireEvent.click(btn) })
+      expect(view.getByText('检查失败')).toBeTruthy()
+      view.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('下载中版本按钮禁用不检查；就绪后显示新版就绪，点击安装', async () => {
+    let onAvail: () => void = () => {}
+    let onProg: (p: number) => void = () => {}
+    let onDone: () => void = () => {}
+    apiMock.onUpdateAvailable.mockImplementation(((cb: () => void) => { onAvail = cb; return () => {} }) as never)
+    apiMock.onUpdateProgress.mockImplementation(((cb: (p: number) => void) => { onProg = cb; return () => {} }) as never)
+    apiMock.onUpdateDownloaded.mockImplementation(((cb: () => void) => { onDone = cb; return () => {} }) as never)
+    try {
+      const view = render(<MantineProvider><App /></MantineProvider>)
+      await act(async () => { await Promise.resolve() })
       await act(async () => { onAvail() })
-      expect(view.getByRole('button', { name: /更新/ })).toBeTruthy()
+      await act(async () => { onProg(40) })
+      const btn = view.getByRole('button', { name: 'v0.0.0-test' })
+      expect(btn.getAttribute('aria-disabled')).toBe('true')
+      await act(async () => { fireEvent.click(btn) })
+      expect(apiMock.updateCheck).not.toHaveBeenCalled()
+      await act(async () => { onDone() })
+      const ready = view.getByRole('button', { name: '新版就绪' })
+      await act(async () => { fireEvent.click(ready) })
+      expect(apiMock.updateInstall).toHaveBeenCalledTimes(1)
       view.unmount()
     } finally {
       apiMock.onUpdateAvailable.mockImplementation((() => () => {}) as never)
+      apiMock.onUpdateProgress.mockImplementation((() => () => {}) as never)
+      apiMock.onUpdateDownloaded.mockImplementation((() => () => {}) as never)
     }
   })
 
@@ -405,13 +438,14 @@ describe('App 冒烟', () => {
       const view = render(<MantineProvider><App /></MantineProvider>)
       await act(async () => { await Promise.resolve() })
       await act(async () => { onErr() })
-      expect(view.queryByRole('button', { name: /更新/ })).toBeNull()
+      expect(view.getByRole('button', { name: 'v0.0.0-test' })).toBeTruthy()
       await act(async () => { onAvail() })
       await act(async () => { onErr() })
-      const btn = view.getByRole('button', { name: '更新失败，点击重试' })
+      const btn = view.getByRole('button', { name: 'v0.0.0-test' })
+      expect(btn.className).toContain('text-danger')
       apiMock.updateCheck.mockResolvedValueOnce('latest' as never)
       await act(async () => { fireEvent.click(btn) })
-      expect(view.queryByRole('button', { name: /更新/ })).toBeNull()
+      expect(view.getByRole('button', { name: 'v0.0.0-test' }).className).not.toContain('text-danger')
       view.unmount()
     } finally {
       apiMock.onUpdateAvailable.mockImplementation((() => () => {}) as never)

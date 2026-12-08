@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import CaptionOverlay from '../src/renderer/src/components/CaptionOverlay'
 import SubtitlePanel from '../src/renderer/src/components/SubtitlePanel'
@@ -42,13 +42,59 @@ describe('NavRail link classes', () => {
     const { getByLabelText } = render(
       <MemoryRouter initialEntries={['/settings']}>
         <TooltipProvider>
-          <NavRail dueCount={120} update={{ state: 'none', pct: 0, onClick: noop }} collapsed={false}
-            onTransitionEnd={noop} />
+          <NavRail dueCount={120} update={{ state: 'none', pct: 0, onClick: noop }} version="1.0.0"
+            hint="" collapsed={false} onTransitionEnd={noop} />
         </TooltipProvider>
       </MemoryRouter>
     )
     const cls = getByLabelText('设置').className
     expect(cls).toContain('aria-[current=page]:bg-brand-soft')
     expect(cls).not.toContain('=>')
+  })
+})
+
+describe('NavRail order', () => {
+  it('top groups follow the old order; 设置, avatar and version button stay at the bottom', () => {
+    const { getByRole } = render(
+      <MemoryRouter initialEntries={['/browse']}>
+        <TooltipProvider>
+          <NavRail dueCount={0} update={{ state: 'none', pct: 0, onClick: noop }} version="1.2.3"
+            hint="" collapsed={false} onTransitionEnd={noop} />
+        </TooltipProvider>
+      </MemoryRouter>
+    )
+    const nav = getByRole('navigation', { name: '主菜单' })
+    const names = Array.from(nav.querySelectorAll('a, button')).map(
+      (el) => el.getAttribute('aria-label') ?? el.textContent?.trim()
+    )
+    expect(names).toEqual(['浏览', '精选', '收藏', '资源', '本地', '生词', '复习', '设置', '我的', 'v1.2.3'])
+  })
+})
+
+describe('TitleBar 打开 button', () => {
+  it('opens the typed value like Enter; empty field does not call open', async () => {
+    ;(window as unknown as { api: unknown }).api = { onWindowMaximizeChanged: () => () => {}, folderList: async () => [] }
+    const { default: TitleBar } = await import('../src/renderer/src/components/TitleBar')
+    const bridge = await import('../src/renderer/src/lib/browse-bridge')
+    const open = vi.fn()
+    bridge.registerBrowseActions({ open } as never)
+    const view = render(
+      <MemoryRouter initialEntries={['/browse']}>
+        <TooltipProvider>
+          <TitleBar showCaptions onToggleCaptions={noop} navCollapsed={false} onToggleNav={noop} />
+        </TooltipProvider>
+      </MemoryRouter>
+    )
+    const input = view.getByLabelText('地址栏') as HTMLInputElement
+    fireEvent.focus(input)
+    fireEvent.change(input, { target: { value: 'hello world' } })
+    fireEvent.click(view.getByRole('button', { name: '打开' }))
+    expect(open).toHaveBeenCalledWith('hello world')
+    open.mockClear()
+    fireEvent.focus(input)
+    fireEvent.change(input, { target: { value: '  ' } })
+    fireEvent.click(view.getByRole('button', { name: '打开' }))
+    expect(open).not.toHaveBeenCalled()
+    bridge.registerBrowseActions(null)
   })
 })
