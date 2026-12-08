@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { readAppVersion, setGradleVersion, syncAndroidVersion } from './android-version.mjs'
+import { readAppVersion, setGradleVersion, syncAndroidVersion, syncPackageVersion } from './mobile-version.mjs'
 
 const GRADLE = `android {
     namespace 'com.ytensub.mobile'
@@ -21,11 +21,27 @@ const GRADLE = `android {
 }
 `
 const APP_JSON = JSON.stringify({ expo: { version: '1.0.8', android: { versionCode: 9 } } })
+const PACKAGE = { name: 'ytensub-mobile', version: '1.0.7', private: true, dependencies: { expo: '~57.0.0' } }
+const LOCK = {
+  name: 'ytensub-mobile',
+  version: '1.0.7',
+  lockfileVersion: 3,
+  requires: true,
+  packages: {
+    '': { name: 'ytensub-mobile', version: '1.0.7', dependencies: { expo: '~57.0.0' } },
+    'node_modules/expo': { version: '57.0.7' }
+  }
+}
+/** npm 写 package.json / package-lock.json 的格式：2 空格缩进 + 结尾换行 */
+const npmJson = (value) => JSON.stringify(value, null, 2) + '\n'
+const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'))
 
-function mobileDir(t, { gradle = GRADLE, appJson = APP_JSON } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ytensub-android-version-test-'))
+function mobileDir(t, { gradle = GRADLE, appJson = APP_JSON, pkg = PACKAGE, lock = LOCK } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ytensub-mobile-version-test-'))
   t.onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }))
   fs.writeFileSync(path.join(dir, 'app.json'), appJson)
+  if (pkg !== null) fs.writeFileSync(path.join(dir, 'package.json'), npmJson(pkg))
+  if (lock !== null) fs.writeFileSync(path.join(dir, 'package-lock.json'), npmJson(lock))
   if (gradle !== null) {
     fs.mkdirSync(path.join(dir, 'android', 'app'), { recursive: true })
     fs.writeFileSync(path.join(dir, 'android', 'app', 'build.gradle'), gradle)
@@ -72,4 +88,25 @@ test('syncs build.gradle from app.json and reports whether it changed', t => {
 
 test('skips when the native project has not been generated yet', t => {
   assert.equal(syncAndroidVersion(mobileDir(t, { gradle: null })), null)
+})
+
+test('syncs package.json and both package-lock.json versions from app.json, touching nothing else', t => {
+  const dir = mobileDir(t)
+  assert.deepEqual(syncPackageVersion(dir), { versionName: '1.0.8', changed: ['package.json', 'package-lock.json'] })
+  assert.equal(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'), npmJson({ ...PACKAGE, version: '1.0.8' }))
+  const lock = readJson(path.join(dir, 'package-lock.json'))
+  assert.equal(lock.version, '1.0.8')
+  assert.equal(lock.packages[''].version, '1.0.8')
+  assert.equal(lock.packages['node_modules/expo'].version, '57.0.7')
+  assert.equal(
+    fs.readFileSync(path.join(dir, 'package-lock.json'), 'utf8'),
+    npmJson({ ...LOCK, version: '1.0.8', packages: { ...LOCK.packages, '': { ...LOCK.packages[''], version: '1.0.8' } } })
+  )
+  assert.deepEqual(syncPackageVersion(dir), { versionName: '1.0.8', changed: [] })
+})
+
+test('package sync works without a package-lock.json', t => {
+  const dir = mobileDir(t, { lock: null })
+  assert.deepEqual(syncPackageVersion(dir), { versionName: '1.0.8', changed: ['package.json'] })
+  assert.equal(fs.existsSync(path.join(dir, 'package-lock.json')), false)
 })

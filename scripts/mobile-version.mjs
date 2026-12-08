@@ -1,7 +1,8 @@
 /**
- * mobile/android 是 expo prebuild 生成、不进 git 的原生工程：build.gradle 里的 versionCode / versionName
- * 只在 prebuild 时从 app.json 写入一次，之后改 app.json 不会跟着变。发 Android 版前用 app.json 覆盖它们，
- * 否则装到手机上的还是旧版本号（同 versionCode 覆盖安装不报错，很难发现）。
+ * 移动端版本号以 mobile/app.json 为准（expo.version + expo.android.versionCode），发版前同步到：
+ * - mobile/android/app/build.gradle：expo prebuild 生成、不进 git 的原生工程，版本号只在 prebuild 时写入一次，
+ *   之后改 app.json 不会跟着变；不同步的话装到手机上的还是旧版本号（同 versionCode 覆盖安装不报错，很难发现）。
+ * - mobile/package.json 与 package-lock.json 的 version。
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -50,4 +51,28 @@ export function syncAndroidVersion(mobileDir) {
   const after = setGradleVersion(before, version)
   if (after !== before) fs.writeFileSync(gradleFile, after)
   return { ...version, changed: after !== before }
+}
+
+/**
+ * 把 app.json 的版本写进 <mobileDir>/package.json，以及 package-lock.json 顶层和 packages[""] 的 version。
+ * 按 npm 的格式写回（2 空格缩进 + 结尾换行）；没有 package-lock.json 时只改 package.json。
+ * @param {string} mobileDir
+ * @returns {{ versionName: string, changed: string[] }} changed：实际改写的文件名
+ */
+export function syncPackageVersion(mobileDir) {
+  const { versionName } = readAppVersion(fs.readFileSync(path.join(mobileDir, 'app.json'), 'utf8'))
+  /** @type {string[]} */
+  const changed = []
+  for (const name of ['package.json', 'package-lock.json']) {
+    const file = path.join(mobileDir, name)
+    if (!fs.existsSync(file)) continue
+    const json = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const root = name === 'package-lock.json' ? json.packages?.[''] : null
+    if (json.version === versionName && (!root || root.version === versionName)) continue
+    json.version = versionName
+    if (root) root.version = versionName
+    fs.writeFileSync(file, JSON.stringify(json, null, 2) + '\n')
+    changed.push(name)
+  }
+  return { versionName, changed }
 }
