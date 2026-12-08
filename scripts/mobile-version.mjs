@@ -6,6 +6,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { writePackageVersion } from './package-version.mjs'
 
 const VERSION_CODE = /^([ \t]*versionCode[ \t]+)\d+/gm
 const VERSION_NAME = /^([ \t]*versionName[ \t]+)"[^"\r\n]*"/gm
@@ -54,25 +55,11 @@ export function syncAndroidVersion(mobileDir) {
 }
 
 /**
- * 把 app.json 的版本写进 <mobileDir>/package.json，以及 package-lock.json 顶层和 packages[""] 的 version。
- * 按 npm 的格式写回（2 空格缩进 + 结尾换行）；没有 package-lock.json 时只改 package.json。
+ * 把 app.json 的版本写进 <mobileDir>/package.json 与 package-lock.json（见 writePackageVersion）。
  * @param {string} mobileDir
  * @returns {{ versionName: string, changed: string[] }} changed：实际改写的文件名
  */
 export function syncPackageVersion(mobileDir) {
   const { versionName } = readAppVersion(fs.readFileSync(path.join(mobileDir, 'app.json'), 'utf8'))
-  /** @type {string[]} */
-  const changed = []
-  for (const name of ['package.json', 'package-lock.json']) {
-    const file = path.join(mobileDir, name)
-    if (!fs.existsSync(file)) continue
-    const json = JSON.parse(fs.readFileSync(file, 'utf8'))
-    const root = name === 'package-lock.json' ? json.packages?.[''] : null
-    if (json.version === versionName && (!root || root.version === versionName)) continue
-    json.version = versionName
-    if (root) root.version = versionName
-    fs.writeFileSync(file, JSON.stringify(json, null, 2) + '\n')
-    changed.push(name)
-  }
-  return { versionName, changed }
+  return { versionName, changed: writePackageVersion(mobileDir, versionName) }
 }
