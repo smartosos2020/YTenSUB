@@ -8,7 +8,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { WatchDivider } from '../components/WatchDivider'
 import { loadWatchPrefs, saveWatchPrefs, WATCH_PREFS_KEY } from '../lib/watch-prefs'
 import CaptionList from '../components/CaptionList'
-import TranslateSheet from '../components/TranslateSheet'
+import { LookupSheet, LookupSheetHandle } from '../components/LookupSheet'
+import { LookupSession, markReplayed, openLookup, shouldResume } from '../lib/lookup'
 import { alignCuesToEn, Cue, findActiveCueIndex, parseCaptionText } from '../../../src/shared/captions'
 import { EXIT_FULLSCREEN_SCRIPT, extractScript, FULLSCREEN_REPORT_SCRIPT, PAUSE_SCRIPT, PLAY_DIAG_SCRIPT, PLAY_SCRIPT, PROBE_SCRIPT, QUALITY_LOW_SCRIPT, QUALITY_RESTORE_SCRIPT, seekScript, VISIBILITY_SPOOF } from '../lib/extract'
 import { fetchProCues, getSession } from '../lib/auth'
@@ -49,6 +50,8 @@ export interface BrowseHandle {
   goBack(): void
   /** 退出网页全屏（视频继续播放） */
   exitFullscreen(): void
+  /** 关闭查词面板（走与下拉关闭相同的结算） */
+  closeSheet(): void
 }
 
 interface Props {
@@ -61,17 +64,21 @@ interface Props {
   onCanGoBackChange?: (can: boolean) => void
   /** 网页是否处于全屏视频（页面 fullscreenchange 经桥上报；导航时先归零再向页面确认） */
   onFullscreenChange?: (fs: boolean) => void
+  /** 查词面板开 / 关变化，供返回键判断 */
+  onSheetOpenChange?: (open: boolean) => void
   ref?: React.Ref<BrowseHandle>
 }
 
 /** 竖屏浏览页：上部 WebView 播放视频，下部滚动字幕（点词翻译、点行 seek） */
-export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVideoHandled, onCanGoBackChange, onFullscreenChange, ref }: Props): React.JSX.Element {
+export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVideoHandled, onCanGoBackChange, onFullscreenChange, onSheetOpenChange, ref }: Props): React.JSX.Element {
   const wvRef = useRef<WebView>(null)
+  const sheetRef = useRef<LookupSheetHandle>(null)
   useImperativeHandle(
     ref,
     () => ({
       goBack: () => wvRef.current?.goBack(),
-      exitFullscreen: () => wvRef.current?.injectJavaScript(EXIT_FULLSCREEN_SCRIPT)
+      exitFullscreen: () => wvRef.current?.injectJavaScript(EXIT_FULLSCREEN_SCRIPT),
+      closeSheet: () => sheetRef.current?.close()
     }),
     []
   )
@@ -113,7 +120,17 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
     updateActive()
   }, [updateActive])
   const [zhLines, setZhLines] = useState<(string | null)[] | null>(null)
-  const [sel, setSel] = useState<{ word: string; sentence: string; time: number } | null>(null)
+  const [session, setSessionState] = useState<LookupSession | null>(null)
+  const sessionRef = useRef<LookupSession | null>(null)
+  const setSession = useCallback(
+    (next: LookupSession | null): void => {
+      const wasOpen = sessionRef.current !== null
+      sessionRef.current = next
+      setSessionState(next)
+      if (wasOpen !== (next !== null)) onSheetOpenChange?.(next !== null)
+    },
+    [onSheetOpenChange]
+  )
   const [paused, setPaused] = useState(true)
   // 字幕区收缩：收缩后网页区占满剩余空间
   const [subsCollapsed, setSubsCollapsed] = useState(false)
@@ -540,18 +557,34 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
   // 字幕区回调保持稳定引用：字幕行 memo 化后不会因父组件渲染而全部重绘
   const onCaptionWord = useCallback(
     (word: string, cueIdx: number): void => {
-      wvRef.current?.injectJavaScript(PAUSE_SCRIPT) // 点词暂停，关弹窗恢复
-      setSel({ word, sentence: cues[cueIdx]?.text ?? '', time: timeRef.current })
+      wvRef.current?.injectJavaScript(PAUSE_SCRIPT) // 点词暂停；面板关闭时按打开前状态恢复
+      const c = cues[cueIdx]
+      setSession(
+        openLookup(
+          sessionRef.current,
+          word,
+          c ? { idx: cueIdx, start: c.start, text: c.text } : null,
+          { time: timeRef.current, paused: pausedRef.current }
+        )
+      )
     },
-    [cues]
+    [cues, setSession]
   )
+  const onLookupReplay = useCallback((): void => {
+    const s = sessionRef.current
+    if (!s) return
+    wvRef.current?.injectJavaScript(seekScript(s.time))
+    setSession(markReplayed(s))
+  }, [setSession])
+  const onLookupClosed = useCallback((): void => {
+    const s = sessionRef.current
+    if (!s) return
+    if (shouldResume(s)) wvRef.current?.injectJavaScript(PLAY_SCRIPT)
+    setSession(null)
+  }, [setSession])
   const onCaptionSeek = useCallback((t: number): void => {
     wvRef.current?.injectJavaScript(seekScript(t))
   }, [])
-
-  const savedItem = sel
-    ? (vocab.find((v) => lemmatize(v.text) === lemmatize(sel.word)) ?? null)
-    : null
 
   return (
     <View
@@ -621,18 +654,15 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
           bottomInset={0}
         />
       </View>
-      <TranslateSheet
-        word={sel?.word ?? null}
-        sentence={sel?.sentence ?? ''}
+      <LookupSheet
+        ref={sheetRef}
+        session={session}
         videoId={videoId}
         videoTitle={videoTitle}
-        time={sel?.time ?? 0}
-        savedItem={savedItem}
-        onClose={() => {
-          setSel(null)
-          wvRef.current?.injectJavaScript(PLAY_SCRIPT)
-        }}
+        vocab={vocab}
         onVocabChanged={onVocabChanged}
+        onReplay={onLookupReplay}
+        onClosed={onLookupClosed}
       />
     </View>
   )

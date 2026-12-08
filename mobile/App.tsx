@@ -51,6 +51,10 @@ function Main(): React.JSX.Element {
   const onCanGoBackChange = useCallback((can: boolean): void => {
     webCanGoBack.current = can
   }, [])
+  const sheetOpen = useRef(false)
+  const onSheetOpenChange = useCallback((open: boolean): void => {
+    sheetOpen.current = open
+  }, [])
   const webFullscreen = useRef(false)
   const onFullscreenChange = useCallback((fs: boolean): void => {
     webFullscreen.current = fs
@@ -83,10 +87,13 @@ function Main(): React.JSX.Element {
     void primeAuth()
   }, [])
 
-  // 安卓返回键：退出网页全屏 → 网页后退 → 其他标签回观看页 → 交给系统（退到后台）；打开着的 Modal 自己处理
+  // 安卓返回键：关查词面板 → 退出网页全屏 → 网页后退 → 其他标签回观看页 → 交给系统（退到后台）；打开着的 Modal 自己处理
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      switch (resolveBack({ tab, webCanGoBack: webCanGoBack.current, webFullscreen: webFullscreen.current })) {
+      switch (resolveBack({ tab, webCanGoBack: webCanGoBack.current, webFullscreen: webFullscreen.current, sheetOpen: sheetOpen.current })) {
+        case 'close-sheet':
+          browseRef.current?.closeSheet()
+          return true
         case 'web-exit-fullscreen':
           // 先乐观归零：页面若没报回退出事件，也不会让返回键一直卡在“退出全屏”
           webFullscreen.current = false
@@ -117,6 +124,7 @@ function Main(): React.JSX.Element {
           onVideoHandled={onVideoHandled}
           onCanGoBackChange={onCanGoBackChange}
           onFullscreenChange={onFullscreenChange}
+          onSheetOpenChange={onSheetOpenChange}
         />
       </View>
       {hasVisitedCurated && (

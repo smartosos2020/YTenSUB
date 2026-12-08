@@ -25,4 +25,13 @@ describe('resolveBack 安卓返回键', () => {
     expect(resolveBack({ tab: 'watch', webCanGoBack: true, webFullscreen: false })).toBe('webview-back')
     expect(resolveBack({ tab: 'watch', webCanGoBack: false, webFullscreen: false })).toBe('system')
   })
+  it('观看页面板打开：先关面板，优先于全屏与网页后退', () => {
+    expect(resolveBack({ tab: 'watch', sheetOpen: true, webFullscreen: true, webCanGoBack: true })).toBe('close-sheet')
+  })
+  it('面板没开：沿用全屏规则', () => {
+    expect(resolveBack({ tab: 'watch', sheetOpen: false, webFullscreen: true, webCanGoBack: true })).toBe('web-exit-fullscreen')
+  })
+  it('其他标签忽略面板状态', () => {
+    expect(resolveBack({ tab: 'fav', sheetOpen: true, webCanGoBack: false })).toBe('to-watch')
+  })
 })
