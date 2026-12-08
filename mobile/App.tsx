@@ -46,11 +46,15 @@ function Main(): React.JSX.Element {
   const insets = useSafeAreaInsets()
   const { colors } = useTheme()
   const vocabErrorShown = useRef(false)
-  // 返回键：观看页网页能否后退只进 ref（不触发渲染），后退经 browseRef 调用
+  // 返回键：观看页网页能否后退 / 是否全屏只进 ref（不触发渲染），操作经 browseRef 调用
   const browseRef = useRef<BrowseHandle>(null)
   const webCanGoBack = useRef(false)
   const onCanGoBackChange = useCallback((can: boolean): void => {
     webCanGoBack.current = can
+  }, [])
+  const webFullscreen = useRef(false)
+  const onFullscreenChange = useCallback((fs: boolean): void => {
+    webFullscreen.current = fs
   }, [])
   // 学习角标：到期词数，每分钟按当前时间重算
   const [now, setNow] = useState(() => Date.now())
@@ -88,10 +92,15 @@ function Main(): React.JSX.Element {
     return () => clearInterval(timer)
   }, [])
 
-  // 安卓返回键：网页后退 → 其他标签回观看页 → 交给系统（退到后台）；打开着的 Modal 自己处理
+  // 安卓返回键：退出网页全屏 → 网页后退 → 其他标签回观看页 → 交给系统（退到后台）；打开着的 Modal 自己处理
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      switch (resolveBack({ tab, webCanGoBack: webCanGoBack.current })) {
+      switch (resolveBack({ tab, webCanGoBack: webCanGoBack.current, webFullscreen: webFullscreen.current })) {
+        case 'web-exit-fullscreen':
+          // 先乐观归零：页面若没报回退出事件，也不会让返回键一直卡在“退出全屏”
+          webFullscreen.current = false
+          browseRef.current?.exitFullscreen()
+          return true
         case 'webview-back':
           browseRef.current?.goBack()
           return true
@@ -116,6 +125,7 @@ function Main(): React.JSX.Element {
           openRequest={pendingVideo}
           onVideoHandled={onVideoHandled}
           onCanGoBackChange={onCanGoBackChange}
+          onFullscreenChange={onFullscreenChange}
         />
       </View>
       {hasVisitedCurated && (

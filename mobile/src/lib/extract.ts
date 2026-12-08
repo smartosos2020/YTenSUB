@@ -27,14 +27,31 @@ const PAUSE_STACK_DIAG = `
   } catch (e) {}
 `
 
-/** 常驻探针：250ms 上报播放进度、当前 videoId 与是否播完（SPA 导航不刷新页面，靠轮询发现换视频）。
- *  debug=true 时另带诊断：包装 pause() 抓调用方堆栈 */
+/** 上报网页当前是否全屏：{ kind:'fullscreen', active }（返回键据此先退出全屏） */
+const POST_FULLSCREEN = `function() {
+  window.ReactNativeWebView.postMessage(JSON.stringify({
+    kind: 'fullscreen',
+    active: !!(document.fullscreenElement || document.webkitFullscreenElement)
+  }))
+}`
+
+/** 监听全屏变化（标准与 webkit 前缀事件都监听，重复上报无害）；监听失败不影响探针其余部分 */
+const FULLSCREEN_WATCH = `
+  try {
+    var postFullscreen = ${POST_FULLSCREEN}
+    document.addEventListener('fullscreenchange', postFullscreen)
+    document.addEventListener('webkitfullscreenchange', postFullscreen)
+  } catch (e) {}
+`
+
+/** 常驻探针：250ms 上报播放进度、当前 videoId 与是否播完（SPA 导航不刷新页面，靠轮询发现换视频）；
+ *  另监听网页全屏变化。debug=true 时另带诊断：包装 pause() 抓调用方堆栈 */
 export function probeScript(debug: boolean): string {
   return `
 (function() {
   if (window.__ytensubProbe) return
   window.__ytensubProbe = true
-${debug ? PAUSE_STACK_DIAG : ''}
+${debug ? PAUSE_STACK_DIAG : ''}${FULLSCREEN_WATCH}
   setInterval(function() {
     var m = location.pathname === '/watch'
       ? new URLSearchParams(location.search).get('v')
@@ -131,6 +148,18 @@ export const QUALITY_RESTORE_SCRIPT = `(function(){
     window.ReactNativeWebView.postMessage(JSON.stringify({ kind: 'dbg', msg: 'quality->' + q }))
   } catch (e) {}
 })()`
+
+/** 按需上报当前全屏状态（导航后重新确认：SPA 换视频时全屏可能仍在） */
+export const FULLSCREEN_REPORT_SCRIPT = `(function(){ try { (${POST_FULLSCREEN})() } catch (e) {} })(); true`
+
+/** 退出网页全屏（视频继续播放）；不支持或不在全屏时静默，Promise 拒绝也接住 */
+export const EXIT_FULLSCREEN_SCRIPT = `(function(){
+  try {
+    var d = document
+    var r = d.exitFullscreen ? d.exitFullscreen() : (d.webkitExitFullscreen ? d.webkitExitFullscreen() : null)
+    if (r && typeof r.catch === 'function') r.catch(function() {})
+  } catch (e) {}
+})(); true`
 
 /** 跳转到指定时间并播放（点字幕行 seek） */
 export function seekScript(t: number): string {

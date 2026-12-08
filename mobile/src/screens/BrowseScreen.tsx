@@ -7,7 +7,7 @@ import Svg, { Polygon, Polyline } from 'react-native-svg'
 import CaptionList from '../components/CaptionList'
 import TranslateSheet from '../components/TranslateSheet'
 import { alignCuesToEn, Cue, findActiveCueIndex, parseCaptionText } from '../../../src/shared/captions'
-import { extractScript, PAUSE_SCRIPT, PLAY_DIAG_SCRIPT, PLAY_SCRIPT, PROBE_SCRIPT, QUALITY_LOW_SCRIPT, QUALITY_RESTORE_SCRIPT, seekScript, VISIBILITY_SPOOF } from '../lib/extract'
+import { EXIT_FULLSCREEN_SCRIPT, extractScript, FULLSCREEN_REPORT_SCRIPT, PAUSE_SCRIPT, PLAY_DIAG_SCRIPT, PLAY_SCRIPT, PROBE_SCRIPT, QUALITY_LOW_SCRIPT, QUALITY_RESTORE_SCRIPT, seekScript, VISIBILITY_SPOOF } from '../lib/extract'
 import { fetchProCues, getSession } from '../lib/auth'
 import { loadAvailableCaptions } from '../../../src/shared/caption-loader'
 import { capcacheGet, capcachePut } from '../lib/capcache'
@@ -44,6 +44,8 @@ export interface OpenVideoRequest {
 export interface BrowseHandle {
   /** 网页后退一页 */
   goBack(): void
+  /** 退出网页全屏（视频继续播放） */
+  exitFullscreen(): void
 }
 
 interface Props {
@@ -54,16 +56,32 @@ interface Props {
   onVideoHandled?: () => void
   /** 网页能否后退（来自 WebView 导航状态），供返回键判断 */
   onCanGoBackChange?: (can: boolean) => void
+  /** 网页是否处于全屏视频（页面 fullscreenchange 经桥上报；导航时先归零再向页面确认） */
+  onFullscreenChange?: (fs: boolean) => void
   ref?: React.Ref<BrowseHandle>
 }
 
 /** 竖屏浏览页：上部 WebView 播放视频，下部滚动字幕（点词翻译、点行 seek） */
-export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVideoHandled, onCanGoBackChange, ref }: Props): React.JSX.Element {
+export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVideoHandled, onCanGoBackChange, onFullscreenChange, ref }: Props): React.JSX.Element {
   const wvRef = useRef<WebView>(null)
-  useImperativeHandle(ref, () => ({ goBack: () => wvRef.current?.goBack() }), [])
+  useImperativeHandle(
+    ref,
+    () => ({
+      goBack: () => wvRef.current?.goBack(),
+      exitFullscreen: () => wvRef.current?.injectJavaScript(EXIT_FULLSCREEN_SCRIPT)
+    }),
+    []
+  )
   const onNavigationStateChange = useCallback(
-    (nav: WebViewNavigation): void => onCanGoBackChange?.(nav.canGoBack),
-    [onCanGoBackChange]
+    (nav: WebViewNavigation): void => {
+      onCanGoBackChange?.(nav.canGoBack)
+      if (onFullscreenChange) {
+        // 导航后全屏状态归零；SPA 换视频时全屏可能还在，再让页面报一次实际状态
+        onFullscreenChange(false)
+        wvRef.current?.injectJavaScript(FULLSCREEN_REPORT_SCRIPT)
+      }
+    },
+    [onCanGoBackChange, onFullscreenChange]
   )
   // 受控 source：只在需要换页时改；WebView 内部导航不会回写这里，所以另用 urlRef 判断是否过期
   const [url, setUrlState] = useState(HOME)
@@ -441,13 +459,15 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
         }
       } else if (msg.kind === 'extract') {
         void handleExtract(msg.payload, msg.requestId)
+      } else if (msg.kind === 'fullscreen') {
+        onFullscreenChange?.(msg.active)
       } else if (msg.kind === 'dbg' && __DEV__) {
         // 页面诊断回执只在开发构建输出
         console.log('[dbg]', msg.msg)
         BgPlayer.log('page ' + msg.msg)
       }
     },
-    [handleExtract, requestLiveCaptions, setCues, updateActive]
+    [handleExtract, onFullscreenChange, requestLiveCaptions, setCues, updateActive]
   )
 
   /**

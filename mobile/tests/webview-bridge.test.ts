@@ -7,7 +7,7 @@ import {
   sanitizeTimedTextUrl,
   watchUrl
 } from '../src/lib/webview-bridge'
-import { probeScript } from '../src/lib/extract'
+import { EXIT_FULLSCREEN_SCRIPT, FULLSCREEN_REPORT_SCRIPT, probeScript } from '../src/lib/extract'
 
 const YT = 'https://www.youtube.com'
 const tick = (extra: Record<string, unknown> = {}) =>
@@ -75,6 +75,15 @@ describe('按 kind 校验形状', () => {
     expect(parseBridgeMessage(YT, tick({ pad: 'x'.repeat(70_000) }))).toBeNull()
     expect(parseBridgeMessage(YT, JSON.stringify({ kind: 'dbg', msg: 'ok' }))).toEqual({ kind: 'dbg', msg: 'ok' })
   })
+
+  it('fullscreen：active 必须是布尔值', () => {
+    const fs = (active: unknown) => parseBridgeMessage(YT, JSON.stringify({ kind: 'fullscreen', active }))
+    expect(fs(true)).toEqual({ kind: 'fullscreen', active: true })
+    expect(fs(false)).toEqual({ kind: 'fullscreen', active: false })
+    expect(fs('true')).toBeNull()
+    expect(fs(undefined)).toBeNull()
+    expect(parseBridgeMessage('https://ads.example.com', JSON.stringify({ kind: 'fullscreen', active: true }))).toBeNull()
+  })
 })
 
 describe('顶层导航白名单', () => {
@@ -124,5 +133,91 @@ describe('探针脚本', () => {
     interval!()
     expect(messages[1]).toMatchObject({ videoId: 'abcdefghijk' })
     expect(typeof shorts.HTMLMediaElement.prototype.pause).toBe('function')
+  })
+
+  it('网页全屏变化时上报；document 不支持监听时不影响进度上报', () => {
+    const messages: Record<string, unknown>[] = []
+    const listeners: Record<string, () => void> = {}
+    let interval: (() => void) | null = null
+    const document = {
+      fullscreenElement: null as object | null,
+      webkitFullscreenElement: null as object | null,
+      querySelector: () => null,
+      addEventListener: (type: string, fn: () => void) => {
+        listeners[type] = fn
+      }
+    }
+    const window = { ReactNativeWebView: { postMessage: (raw: string) => messages.push(JSON.parse(raw)) } }
+    const location = { pathname: '/', search: '', href: '' }
+    const setInterval = (fn: () => void) => {
+      interval = fn
+    }
+    runInNewContext(probeScript(false), { URLSearchParams, location, document, window, setInterval })
+    document.fullscreenElement = {}
+    listeners.fullscreenchange()
+    document.fullscreenElement = null
+    document.webkitFullscreenElement = {}
+    listeners.webkitfullscreenchange()
+    document.webkitFullscreenElement = null
+    listeners.fullscreenchange()
+    expect(messages).toEqual([
+      { kind: 'fullscreen', active: true },
+      { kind: 'fullscreen', active: true },
+      { kind: 'fullscreen', active: false }
+    ])
+
+    // 旧测试里的 document 没有 addEventListener：探针仍要正常上报进度
+    const ticks: Record<string, unknown>[] = []
+    runInNewContext(probeScript(false), {
+      URLSearchParams,
+      location,
+      document: { querySelector: () => null },
+      window: { ReactNativeWebView: { postMessage: (raw: string) => ticks.push(JSON.parse(raw)) } },
+      setInterval
+    })
+    interval!()
+    expect(ticks[0]).toMatchObject({ kind: 'tick' })
+  })
+})
+
+describe('全屏注入脚本', () => {
+  it('上报当前全屏状态', () => {
+    const messages: Record<string, unknown>[] = []
+    const window = { ReactNativeWebView: { postMessage: (raw: string) => messages.push(JSON.parse(raw)) } }
+    runInNewContext(FULLSCREEN_REPORT_SCRIPT, { window, document: { fullscreenElement: {} } })
+    runInNewContext(FULLSCREEN_REPORT_SCRIPT, { window, document: { webkitFullscreenElement: {} } })
+    runInNewContext(FULLSCREEN_REPORT_SCRIPT, { window, document: {} })
+    expect(messages).toEqual([
+      { kind: 'fullscreen', active: true },
+      { kind: 'fullscreen', active: true },
+      { kind: 'fullscreen', active: false }
+    ])
+  })
+
+  it('退出全屏：优先标准接口，回退 webkit，任何情况都不抛错', async () => {
+    const calls: string[] = []
+    runInNewContext(EXIT_FULLSCREEN_SCRIPT, {
+      document: {
+        exitFullscreen: () => {
+          calls.push('std')
+          return Promise.reject(new TypeError('Document not active'))
+        },
+        webkitExitFullscreen: () => calls.push('webkit')
+      }
+    })
+    runInNewContext(EXIT_FULLSCREEN_SCRIPT, { document: { webkitExitFullscreen: () => calls.push('webkit') } })
+    expect(calls).toEqual(['std', 'webkit'])
+    expect(() => runInNewContext(EXIT_FULLSCREEN_SCRIPT, { document: {} })).not.toThrow()
+    expect(() =>
+      runInNewContext(EXIT_FULLSCREEN_SCRIPT, {
+        document: {
+          exitFullscreen: () => {
+            throw new Error('boom')
+          }
+        }
+      })
+    ).not.toThrow()
+    // 被拒绝的 Promise 已被接住：等一拍，不应出现未处理的拒绝
+    await new Promise((r) => setTimeout(r, 0))
   })
 })

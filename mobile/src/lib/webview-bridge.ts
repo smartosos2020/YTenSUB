@@ -82,7 +82,13 @@ export interface DebugMessage {
   msg: string
 }
 
-export type BridgeMessage = TickMessage | ExtractMessage | DebugMessage
+/** 网页全屏状态变化（fullscreenchange）或按需上报的当前状态 */
+export interface FullscreenMessage {
+  kind: 'fullscreen'
+  active: boolean
+}
+
+export type BridgeMessage = TickMessage | ExtractMessage | DebugMessage | FullscreenMessage
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const nonNeg = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
@@ -143,6 +149,8 @@ export function parseBridgeMessage(sourceUrl: unknown, data: unknown): BridgeMes
       return parseExtract(m)
     case 'dbg':
       return { kind: 'dbg', msg: text(m.msg, 500) }
+    case 'fullscreen':
+      return typeof m.active === 'boolean' ? { kind: 'fullscreen', active: m.active } : null
     default:
       return null
   }

@@ -14,4 +14,15 @@ describe('resolveBack 安卓返回键', () => {
     expect(resolveBack({ tab: 'curated', webCanGoBack: false })).toBe('to-watch')
     expect(resolveBack({ tab: 'fav', webCanGoBack: true })).toBe('to-watch')
   })
+  it('观看页网页全屏：先退出全屏，不管网页能否后退', () => {
+    expect(resolveBack({ tab: 'watch', webCanGoBack: true, webFullscreen: true })).toBe('web-exit-fullscreen')
+    expect(resolveBack({ tab: 'watch', webCanGoBack: false, webFullscreen: true })).toBe('web-exit-fullscreen')
+  })
+  it('其他标签忽略网页全屏', () => {
+    expect(resolveBack({ tab: 'study', webCanGoBack: true, webFullscreen: true })).toBe('to-watch')
+  })
+  it('未全屏时沿用原规则', () => {
+    expect(resolveBack({ tab: 'watch', webCanGoBack: true, webFullscreen: false })).toBe('webview-back')
+    expect(resolveBack({ tab: 'watch', webCanGoBack: false, webFullscreen: false })).toBe('system')
+  })
 })
