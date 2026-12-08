@@ -33,9 +33,16 @@ describe('消息来源校验', () => {
 })
 
 describe('按 kind 校验形状', () => {
+  it('tick：rate 合法透传，缺失/非法/越界取 1', () => {
+    expect(parseBridgeMessage(YT, tick({ rate: 1.25 }))).toMatchObject({ rate: 1.25 })
+    for (const r of [undefined, 0, 'x', 99]) {
+      expect(parseBridgeMessage(YT, tick({ rate: r }))).toMatchObject({ rate: 1 })
+    }
+  })
+
   it('tick：videoId 必须是 11 位；ended 透传；数值兜底', () => {
     expect(parseBridgeMessage(YT, tick())).toEqual({
-      kind: 'tick', videoId: 'abcdefghijk', time: 12.5, duration: 100, paused: false, ended: false
+      kind: 'tick', videoId: 'abcdefghijk', time: 12.5, duration: 100, paused: false, ended: false, rate: 1
     })
     expect(parseBridgeMessage(YT, tick({ videoId: null }))).toMatchObject({ videoId: null })
     expect(parseBridgeMessage(YT, tick({ videoId: '../cues/x' }))).toBeNull()

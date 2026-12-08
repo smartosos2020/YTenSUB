@@ -64,7 +64,8 @@ ${debug ? PAUSE_STACK_DIAG : ''}${FULLSCREEN_WATCH}
       time: v ? v.currentTime : 0,
       duration: v ? (v.duration || 0) : 0,
       paused: v ? v.paused : true,
-      ended: v ? !!v.ended : false
+      ended: v ? !!v.ended : false,
+      rate: v ? v.playbackRate : 1
     }))
   }, 250)
 })()

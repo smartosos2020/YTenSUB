@@ -1,15 +1,18 @@
-import React, { useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Alert, Animated, AppState, Easing, Linking, PanResponder, PermissionsAndroid, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { WebView, WebViewMessageEvent, WebViewNavigation } from 'react-native-webview'
 import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes'
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake'
 import Star from 'lucide-react-native/icons/star'
 import AsyncStorage from '@react-native-async-storage/async-storage'
+import { SentenceCapsule } from '../components/SentenceCapsule'
 import { WatchDivider } from '../components/WatchDivider'
 import { loadWatchPrefs, saveWatchPrefs, WATCH_PREFS_KEY } from '../lib/watch-prefs'
 import CaptionList from '../components/CaptionList'
 import { LookupSheet, LookupSheetHandle } from '../components/LookupSheet'
 import { LookupSession, markReplayed, openLookup, shouldResume } from '../lib/lookup'
+import { createSentenceController, cycleRate, type PlayerPort } from '../../../src/shared/sentence-nav'
+import { rateScript } from '../../../src/shared/player-scripts'
 import { alignCuesToEn, Cue, findActiveCueIndex, parseCaptionText } from '../../../src/shared/captions'
 import { EXIT_FULLSCREEN_SCRIPT, extractScript, FULLSCREEN_REPORT_SCRIPT, PAUSE_SCRIPT, PLAY_DIAG_SCRIPT, PLAY_SCRIPT, PROBE_SCRIPT, QUALITY_LOW_SCRIPT, QUALITY_RESTORE_SCRIPT, seekScript, VISIBILITY_SPOOF } from '../lib/extract'
 import { fetchProCues, getSession } from '../lib/auth'
@@ -82,16 +85,23 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
     }),
     []
   )
+  // 网页全屏：本屏也要知道（全屏时隐藏切句胶囊），同时继续上报给外层
+  const [fullscreen, setFullscreen] = useState(false)
+  const reportFullscreen = useCallback(
+    (fs: boolean): void => {
+      setFullscreen(fs)
+      onFullscreenChange?.(fs)
+    },
+    [onFullscreenChange]
+  )
   const onNavigationStateChange = useCallback(
     (nav: WebViewNavigation): void => {
       onCanGoBackChange?.(nav.canGoBack)
-      if (onFullscreenChange) {
-        // 导航后全屏状态归零；SPA 换视频时全屏可能还在，再让页面报一次实际状态
-        onFullscreenChange(false)
-        wvRef.current?.injectJavaScript(FULLSCREEN_REPORT_SCRIPT)
-      }
+      // 导航后全屏状态归零；SPA 换视频时全屏可能还在，再让页面报一次实际状态
+      reportFullscreen(false)
+      wvRef.current?.injectJavaScript(FULLSCREEN_REPORT_SCRIPT)
     },
-    [onCanGoBackChange, onFullscreenChange]
+    [onCanGoBackChange, reportFullscreen]
   )
   // 受控 source：只在需要换页时改；WebView 内部导航不会回写这里，所以另用 urlRef 判断是否过期
   const [url, setUrlState] = useState(HOME)
@@ -114,11 +124,22 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
     const idx = findActiveCueIndex(cuesRef.current, timeRef.current)
     setActiveIdx((prev) => (prev === idx ? prev : idx))
   }, [])
+  // 切句控制器：只建一次；播放器指令全部走 WebView 的 injectJavaScript，端口经 ref 读最新状态
+  const [controller] = useState(() => {
+    const port: PlayerPort = {
+      seek: (t) => wvRef.current?.injectJavaScript(seekScript(t)),
+      togglePlay: () => wvRef.current?.injectJavaScript(pausedRef.current ? PLAY_SCRIPT : PAUSE_SCRIPT),
+      setRate: (r) => wvRef.current?.injectJavaScript(rateScript(r))
+    }
+    return createSentenceController(port)
+  })
+  const sentenceState = useSyncExternalStore(controller.subscribe, controller.getState)
   const setCues = useCallback((next: Cue[]): void => {
     cuesRef.current = next
     setCuesState(next)
+    controller.setCues(next)
     updateActive()
-  }, [updateActive])
+  }, [controller, updateActive])
   const [zhLines, setZhLines] = useState<(string | null)[] | null>(null)
   const [session, setSessionState] = useState<LookupSession | null>(null)
   const sessionRef = useRef<LookupSession | null>(null)
@@ -448,6 +469,9 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
       const msg = parseBridgeMessage(e.nativeEvent.url, e.nativeEvent.data)
       if (!msg) return
       if (msg.kind === 'tick') {
+        const tickId = msg.videoId ?? ''
+        if (tickId !== lastExtractRef.current) controller.newVideo()
+        controller.onTick({ time: msg.time, rate: msg.rate, paused: msg.paused })
         timeRef.current = msg.time
         if (pausedRef.current !== msg.paused) setPaused(msg.paused)
         if (AppState.currentState !== 'active') {
@@ -511,14 +535,14 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
       } else if (msg.kind === 'extract') {
         void handleExtract(msg.payload, msg.requestId)
       } else if (msg.kind === 'fullscreen') {
-        onFullscreenChange?.(msg.active)
+        reportFullscreen(msg.active)
       } else if (msg.kind === 'dbg' && __DEV__) {
         // 页面诊断回执只在开发构建输出
         console.log('[dbg]', msg.msg)
         BgPlayer.log('page ' + msg.msg)
       }
     },
-    [handleExtract, onFullscreenChange, requestLiveCaptions, setCues, updateActive]
+    [controller, handleExtract, reportFullscreen, requestLiveCaptions, setCues, updateActive]
   )
 
   /**
@@ -582,9 +606,8 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
     if (shouldResume(s)) wvRef.current?.injectJavaScript(PLAY_SCRIPT)
     setSession(null)
   }, [setSession])
-  const onCaptionSeek = useCallback((t: number): void => {
-    wvRef.current?.injectJavaScript(seekScript(t))
-  }, [])
+  const onCaptionSeek = useCallback((t: number): void => controller.seekTo(t), [controller])
+  const capsuleVisible = videoId !== '' && !subsCollapsed && !fullscreen
 
   return (
     <View
@@ -651,9 +674,20 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
           onSeek={onCaptionSeek}
           showZh={showZh}
           vocab={vocab}
-          bottomInset={0}
+          bottomInset={capsuleVisible ? 72 : 12}
         />
       </View>
+      {capsuleVisible && (
+        <SentenceCapsule
+          state={sentenceState}
+          disabled={cues.length === 0}
+          onPrev={controller.prev}
+          onToggleLoop={controller.toggleLoop}
+          onTogglePlay={controller.togglePlay}
+          onNext={controller.next}
+          onCycleRate={() => controller.setRate(cycleRate(sentenceState.rate))}
+        />
+      )}
       <LookupSheet
         ref={sheetRef}
         session={session}

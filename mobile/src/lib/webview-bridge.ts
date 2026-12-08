@@ -59,6 +59,7 @@ export interface TickMessage {
   duration: number
   paused: boolean
   ended: boolean
+  rate: number
 }
 
 export interface ExtractPayload {
@@ -106,7 +107,8 @@ function parseTick(m: Record<string, unknown>): TickMessage | null {
     time: nonNeg(m.time),
     duration: nonNeg(m.duration),
     paused: typeof m.paused === 'boolean' ? m.paused : true,
-    ended: m.ended === true
+    ended: m.ended === true,
+    rate: typeof m.rate === 'number' && m.rate > 0 && m.rate <= 16 ? m.rate : 1
   }
 }
 
