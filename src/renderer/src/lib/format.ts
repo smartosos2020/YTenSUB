@@ -15,3 +15,8 @@ export function hueOf(s: string): number {
   for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) % 360
   return h
 }
+
+/** 字幕时间偏移：+0.5s / 0.0s / -1.5s */
+export function formatOffset(v: number): string {
+  return `${v > 0 ? '+' : ''}${v.toFixed(1)}s`
+}

@@ -3,6 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { Captions, CaptionsOff, Download, Ellipsis, Loader2 } from 'lucide-react'
 import { Cue, findActiveCueIndex } from '../../../shared/captions'
 import { cn } from '@renderer/lib/utils'
+import { formatOffset } from '../lib/format'
 import WordSpans from './WordSpans'
 import { ICON_BUTTON, IconButton } from './ui/icon-button'
 import { Tip } from './ui/tip'
@@ -123,10 +124,6 @@ const ZH_OPTIONS = [
   { value: 'en' as const, label: '英' },
   { value: 'bi' as const, label: '双' }
 ]
-
-function formatOffset(v: number): string {
-  return `${v > 0 ? '+' : ''}${v.toFixed(1)}s`
-}
 
 /** 列表顶部工具行：英 / 双 · 翻译中… · 导出 · ⋯（中文轨时间微调 + 页面附加项）；单句循环在切句条 */
 function SubsToolbar({

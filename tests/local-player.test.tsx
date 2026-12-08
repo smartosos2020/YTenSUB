@@ -168,6 +168,46 @@ describe('本地播放器交互', () => {
     expect(video.paused).toBe(false)
   })
 
+  it('english offset lives in the overflow menu', async () => {
+    const view = await openPlayer()
+    expect(view.container.querySelector('.local-file-info')?.textContent).toContain('episode.srt')
+    await act(async () => { fireEvent.keyDown(view.getByRole('button', { name: '更多' }), { key: 'Enter' }) })
+    expect(view.getByText('英文偏移')).toBeTruthy()
+    expect(view.getByText('当前 0.0s')).toBeTruthy()
+    await act(async () => { fireEvent.click(view.getByRole('menuitem', { name: '+0.5s' })) })
+    // 菜单项点击后菜单保持打开，当前值更新
+    expect(view.getByText('当前 +0.5s')).toBeTruthy()
+  })
+
+  it('subtitle list prompts to open a video before one is opened', async () => {
+    const view = render(<MantineProvider><TooltipProvider><LocalPage isActive /></TooltipProvider></MantineProvider>)
+    await act(async () => {})
+    expect(view.getByText('打开一个视频，字幕会显示在这里')).toBeTruthy()
+    expect(view.queryByText('该视频没有英文字幕')).toBeNull()
+  })
+
+  it('closing a popup opened while paused does not resume', async () => {
+    const { container, video, play, word, getByRole } = await openPlayer()
+    video.pause()
+    play.mockClear()
+    fireEvent.click(word)
+    expect(container.querySelector('.translate-popup')).toBeTruthy()
+    fireEvent.click(getByRole('button', { name: '关闭' }))
+    await advance(300)
+    expect(container.querySelector('.translate-popup')).toBeNull()
+    expect(play).not.toHaveBeenCalled()
+  })
+
+  it('header has no side toggle; the side pane has 字幕 and 播放列表 tabs', async () => {
+    const view = await openPlayer()
+    expect(view.queryByRole('button', { name: '收起右栏' })).toBeNull()
+    const pane = view.getByRole('complementary', { name: '本地视频右栏' })
+    expect(pane.id).toBe('local-side-panel')
+    expect([...pane.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['字幕', '播放列表'])
+    // 播放列表常驻挂载：页头的"添加文件夹"一直在
+    expect(view.getByRole('button', { name: '添加文件夹' })).toBeTruthy()
+  })
+
   it('Esc 关闭点词打开的查词卡', async () => {
     const { container, word } = await openPlayer()
     fireEvent.click(word)

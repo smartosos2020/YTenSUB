@@ -8,7 +8,6 @@ import {
   useState,
   type JSX,
 } from 'react'
-import { Button, TextInput } from '@mantine/core'
 import { formatSubtitleGloss } from '../../../shared/subtitle-gloss'
 import {
   Cue,
@@ -31,13 +30,29 @@ import SubtitlePanel, { WordSelection } from '../components/SubtitlePanel'
 import { SentenceBar } from '../components/watch/SentenceBar'
 import TranslatePopup from '../components/TranslatePopup'
 import LocalPlaylist from '../components/LocalPlaylist'
-import PlayerIconButton from '../components/PlayerIconButton'
-import FolderOpenIcon from '../components/icons/FolderOpenIcon'
-import CaptionIcon from '../components/icons/CaptionIcon'
-import SearchIcon from '../components/icons/SearchIcon'
-import FullscreenIcon from '../components/icons/FullscreenIcon'
+import { IconButton } from '../components/ui/icon-button'
+import {
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator
+} from '../components/ui/dropdown-menu'
+import { SidePane } from '../components/watch/SidePane'
+import { cn } from '@renderer/lib/utils'
+import { formatOffset } from '../lib/format'
+import {
+  Captions,
+  FolderOpen,
+  Loader2,
+  Maximize,
+  Minimize,
+  Play,
+  Search,
+  Volume1,
+  Volume2,
+  VolumeX
+} from 'lucide-react'
 import { publishSide, registerSideToggle } from '../lib/browse-bridge'
-import { useSidePanel } from '../hooks/useSidePanel'
+import { useSidePanel, type SideTab } from '../hooks/useSidePanel'
 import { useZhSubtitles } from '../hooks/useZhSubtitles'
 import { useLocalAudioFallback } from '../hooks/useLocalAudioFallback'
 import { useSentenceControls } from '../hooks/useSentenceControls'
@@ -568,6 +583,11 @@ export default function LocalPage({ isActive = true, openRequest }: {
   const adjustEnglishOffset = (delta: number): void => {
     setSubtitleOffset((value) => Math.min(10, Math.max(-10, Math.round((value + delta) * 10) / 10)))
   }
+  // "⋯"菜单里的英文偏移：菜单项点击后不关菜单，便于连续微调
+  const nudgeEnglish = (delta: number) => (event: Event): void => {
+    event.preventDefault()
+    adjustEnglishOffset(delta)
+  }
 
   const updateLocalVolume = (value: number): void => {
     const volume = Math.min(1, Math.max(0, value))
@@ -598,51 +618,107 @@ export default function LocalPage({ isActive = true, openRequest }: {
     if (saved) toast('已导出')
   }
 
+  const hasFallbackAudio = audioState.kind === 'fallback'
+  const volumePct = Math.round(localVolume * 100)
+  const VolumeIcon = localMuted || localVolume === 0 ? VolumeX : localVolume < 0.5 ? Volume1 : Volume2
+  // 字幕工具行"⋯"菜单的本地页附加项：英文偏移（有字幕时）、兼容音频音量（回退播放时）
+  const extraMenu =
+    cues.length > 0 || hasFallbackAudio ? (
+      <>
+        {cues.length > 0 && (
+          <>
+            <DropdownMenuLabel>英文偏移</DropdownMenuLabel>
+            <div className="flex items-center gap-1 px-1 pb-1">
+              <DropdownMenuItem className="flex-1 justify-center" onSelect={nudgeEnglish(-0.5)}>
+                −0.5s
+              </DropdownMenuItem>
+              <span className="min-w-16 text-center text-xs tabular-nums text-fg-2">
+                当前 {formatOffset(subtitleOffset)}
+              </span>
+              <DropdownMenuItem className="flex-1 justify-center" onSelect={nudgeEnglish(0.5)}>
+                +0.5s
+              </DropdownMenuItem>
+            </div>
+          </>
+        )}
+        {cues.length > 0 && hasFallbackAudio && <DropdownMenuSeparator />}
+        {hasFallbackAudio && (
+          <>
+            <DropdownMenuLabel>兼容音频音量</DropdownMenuLabel>
+            <div className="flex items-center gap-2 px-2 pb-1.5">
+              <IconButton label={localMuted ? '取消静音' : '静音'} onClick={toggleLocalMute}>
+                <VolumeIcon />
+              </IconButton>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value={volumePct}
+                aria-label="兼容音频音量"
+                title={`音量 ${volumePct}%`}
+                className="h-1 min-w-0 flex-1 cursor-pointer accent-brand"
+                onChange={(event) => updateLocalVolume(Number(event.currentTarget.value) / 100)}
+                // 菜单的方向键导航会吞掉按键，滑杆自己处理
+                onKeyDown={(event) => event.stopPropagation()}
+              />
+              <span className="w-9 text-right text-xs tabular-nums text-fg-2">{localMuted ? 0 : volumePct}%</span>
+            </div>
+          </>
+        )}
+      </>
+    ) : undefined
+
   return (
-    <div className="local-page">
-      <div className="local-toolbar">
-        <PlayerIconButton label="打开视频" onClick={() => void openVideo()}><FolderOpenIcon /></PlayerIconButton>
-        <span className="local-playlist-actions" ref={setPlaylistActions} />
-        <PlayerIconButton label="选择本地字幕" disabled={!media} onClick={() => void openSubtitle()}>
-          <CaptionIcon />
-        </PlayerIconButton>
+    <div className="local-page ui-v2 flex min-h-0 min-w-0 flex-1 flex-col bg-panel">
+      <div className="local-toolbar flex h-11 shrink-0 items-center gap-1 border-b border-line px-2">
+        <IconButton label="打开视频" onClick={() => void openVideo()}>
+          <FolderOpen />
+        </IconButton>
+        <span className="local-playlist-actions inline-flex shrink-0" ref={setPlaylistActions} />
+        <IconButton label="选择本地字幕" disabled={!media} onClick={() => void openSubtitle()}>
+          <Captions />
+        </IconButton>
         {media && (
           <>
-            <TextInput
-              size="xs"
-              className="local-query"
+            <span className="mx-1 h-4 w-px shrink-0 bg-line" aria-hidden />
+            <input
+              className="local-query h-7 w-[min(280px,24vw)] min-w-0 rounded-[8px] border border-line bg-hover px-2.5 text-[13px] text-fg outline-none transition-colors duration-150 placeholder:text-fg-3 focus:border-brand/60 focus:bg-transparent"
               value={query}
               onChange={(event) => setQuery(event.currentTarget.value)}
               onKeyDown={(event) => { if (event.key === 'Enter') void searchOnline() }}
               aria-label="字幕搜索词"
               placeholder="剧名与季集，如 Young Sheldon S01E02"
             />
-            <PlayerIconButton label="在线找英文字幕" loading={searching} onClick={() => void searchOnline()}>
-              <SearchIcon />
-            </PlayerIconButton>
+            <IconButton label="在线找英文字幕" aria-busy={searching || undefined} onClick={() => void searchOnline()}>
+              {searching ? <Loader2 className="animate-spin" /> : <Search />}
+            </IconButton>
             {candidates.length > 0 && (
-              <Button
-                size="xs"
-                variant="subtle"
+              <button
+                type="button"
                 aria-expanded={resultsExpanded}
                 aria-controls="local-subtitle-results"
                 onClick={() => setResultsExpanded((expanded) => !expanded)}
+                className="h-7 shrink-0 rounded-[8px] px-2 text-xs text-brand-text outline-none transition-colors duration-150 hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/50"
               >
                 {resultsExpanded ? '收起字幕列表' : `展开字幕列表（${candidates.length}）`}
-              </Button>
+              </button>
             )}
           </>
         )}
-        <span className="local-status" title={status}>{status}</span>
+        <span className="local-status ml-auto min-w-0 truncate pl-2 text-xs text-fg-3" title={status}>{status}</span>
       </div>
 
-      <div className="local-body">
-        <div className="local-main">
-          <div className="local-video-wrap" ref={videoWrapRef}>
+      <div className="local-body flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div className="local-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#050607]">
+          <div
+            className="local-video-wrap relative grid min-h-40 flex-[1_1_0] place-items-center overflow-hidden bg-[#050607] [&:fullscreen]:h-full [&:fullscreen]:w-full"
+            ref={videoWrapRef}
+          >
             {media && playbackRequested ? (
               <video
                 ref={videoRef}
-                className="local-video"
+                className="local-video block h-full max-h-full min-h-0 w-full object-contain [&::-webkit-media-controls-fullscreen-button]:hidden"
                 src={media.url}
                 controls
                 controlsList="nofullscreen"
@@ -676,15 +752,19 @@ export default function LocalPage({ isActive = true, openRequest }: {
                 }}
                 onError={() => setStatus('当前格式/编码无法直接播放；首版建议使用 MP4（H.264/AAC）或 WebM')}
               />
-            ) : media ? (
-              <button className="local-empty" onClick={() => setPlaybackRequested(true)}>
-                <span aria-hidden="true">▶</span>
-                <b>开始播放</b>
-              </button>
             ) : (
-              <button className="local-empty" onClick={() => void openVideo()}>
-                <span aria-hidden="true">▶</span>
-                <b>打开本地视频</b>
+              <button
+                type="button"
+                className="local-empty group flex flex-col items-center gap-3 px-12 py-8 text-white/90 outline-none"
+                onClick={media ? () => setPlaybackRequested(true) : () => void openVideo()}
+              >
+                <span
+                  aria-hidden="true"
+                  className="grid size-13 place-items-center rounded-full bg-brand text-white transition-transform duration-150 group-hover:scale-108 group-focus-visible:outline-2 group-focus-visible:outline-offset-4 group-focus-visible:outline-brand"
+                >
+                  <Play className="ml-0.5 size-6 fill-current" />
+                </span>
+                <b className="text-base font-medium">{media ? '开始播放' : '打开本地视频'}</b>
               </button>
             )}
             {media && (
@@ -712,13 +792,15 @@ export default function LocalPage({ isActive = true, openRequest }: {
               />
             )}
             {media && playbackRequested && (
-              <PlayerIconButton
-                className="local-fullscreen-button"
-                label={isFullscreen ? '退出全屏' : '全屏'}
-                onClick={() => void toggleFullscreen()}
-              >
-                <FullscreenIcon exit={isFullscreen} />
-              </PlayerIconButton>
+              <div className="local-fullscreen-button absolute top-3 right-3 z-30">
+                <IconButton
+                  label={isFullscreen ? '退出全屏' : '全屏'}
+                  className="border border-white/15 bg-black/55 text-white/90 hover:bg-black/75 active:bg-black/75"
+                  onClick={() => void toggleFullscreen()}
+                >
+                  {isFullscreen ? <Minimize /> : <Maximize />}
+                </IconButton>
+              </div>
             )}
             {selection && media && (
               <TranslatePopup
@@ -744,159 +826,147 @@ export default function LocalPage({ isActive = true, openRequest }: {
           </div>
 
           {media && (
-            <div className="local-file-info">
-              <span title={media.path}>{media.name}</span>
-              <span>{fileSize(media.size)}</span>
-              <span>{media.hash ? `Hash ${media.hash}` : '文件过小，无法计算 Hash'}</span>
+            <div className="local-file-info flex h-9 shrink-0 items-center gap-3.5 overflow-hidden border-t border-line bg-panel px-3 text-xs whitespace-nowrap text-fg-3">
+              <span className="min-w-20 truncate text-fg-2" title={media.path}>{media.name}</span>
+              <span className="shrink-0 max-[880px]:hidden">{fileSize(media.size)}</span>
+              <span className="min-w-0 truncate max-[880px]:hidden">
+                {media.hash ? `Hash ${media.hash}` : '文件过小，无法计算 Hash'}
+              </span>
               {audioState.kind !== 'idle' && (
                 <span
-                  className={`local-audio-state ${audioState.kind}`}
+                  className={cn(
+                    'local-audio-state inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-px',
+                    audioState.kind === 'fallback'
+                      ? 'border-brand/45 bg-brand-soft text-brand-text'
+                      : audioState.kind === 'error'
+                        ? 'border-danger/45 text-danger'
+                        : 'border-line-2'
+                  )}
                   title={audioState.kind === 'error' ? audioState.detail : audioState.label}
                 >
-                  🔊 {audioState.label}
+                  <Volume2 className="size-3.5" aria-hidden />
+                  {audioState.label}
                 </span>
               )}
-              {audioState.kind === 'fallback' && (
-                <span className="local-volume-control">
-                  <button
-                    type="button"
-                    title={localMuted ? '取消静音' : '静音'}
-                    aria-label={localMuted ? '取消静音' : '静音'}
-                    onClick={toggleLocalMute}
-                  >
-                    {localMuted || localVolume === 0 ? '🔇' : localVolume < 0.5 ? '🔉' : '🔊'}
-                  </button>
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    step="1"
-                    value={Math.round(localVolume * 100)}
-                    aria-label="兼容音频音量"
-                    title={`音量 ${Math.round(localVolume * 100)}%`}
-                    onChange={(event) => updateLocalVolume(Number(event.currentTarget.value) / 100)}
-                  />
-                  <b>{localMuted ? 0 : Math.round(localVolume * 100)}%</b>
-                </span>
-              )}
-              {subtitleName && <span>字幕：{subtitleName}</span>}
-              {cues.length > 0 && (
-                <span className="local-offset">
-                  英文偏移
-                  <button onClick={() => adjustEnglishOffset(-0.5)}>−0.5s</button>
-                  <b>{subtitleOffset > 0 ? '+' : ''}{subtitleOffset.toFixed(1)}s</b>
-                  <button onClick={() => adjustEnglishOffset(0.5)}>+0.5s</button>
-                </span>
-              )}
+              {subtitleName && <span className="min-w-0 truncate">字幕：{subtitleName}</span>}
             </div>
           )}
 
           {candidates.length > 0 && resultsExpanded && (
-            <div className="local-results" id="local-subtitle-results" aria-label="在线英文字幕候选">
+            <div
+              className="local-results grid max-h-[190px] shrink-0 gap-0.5 overflow-y-auto border-t border-line bg-panel p-1.5"
+              id="local-subtitle-results"
+              aria-label="在线英文字幕候选"
+            >
               {candidates.map((candidate, index) => (
                 <button
+                  type="button"
                   key={candidate.id}
-                  className={index === 0 ? 'local-result recommended' : 'local-result'}
+                  className={cn(
+                    'local-result flex items-center justify-between gap-3 rounded-[8px] px-2.5 py-1.5 text-left text-fg outline-none transition-colors duration-150 hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60',
+                    index === 0 && 'recommended bg-brand-soft hover:bg-brand-soft'
+                  )}
                   disabled={downloadingId !== null}
                   onClick={() => void downloadCandidate(candidate)}
                 >
-                  <span>
-                    <b title={candidate.fileName}>
-                      {index === 0 && <strong className="local-recommended">推荐</strong>}
+                  <span className="grid min-w-0">
+                    <b className="truncate text-xs font-medium" title={candidate.fileName}>
+                      {index === 0 && (
+                        <strong className="local-recommended mr-1.5 inline-block rounded-xs bg-brand/15 px-1.5 text-[10px] font-medium text-brand-text">
+                          推荐
+                        </strong>
+                      )}
                       {candidate.exactMatch ? '精确匹配 · ' : ''}{candidate.fileName}
                     </b>
-                    <small title={candidate.release}>
+                    <small className="truncate text-[11px] text-fg-3" title={candidate.release}>
                       {candidate.release || 'OpenSubtitles'}{candidate.hearingImpaired ? ' · 听障字幕' : ''}
                     </small>
-                    <small className="local-match-reasons" title={candidate.matchReasons.join(' · ')}>
+                    <small className="local-match-reasons truncate text-[11px] text-fg-2" title={candidate.matchReasons.join(' · ')}>
                       {candidate.matchReasons.join(' · ')}
                     </small>
                   </span>
-                  <em>{downloadingId === candidate.id ? '加载中…' : `${candidate.downloads} 下载`}</em>
+                  <em className="shrink-0 text-[11px] text-fg-3 not-italic">
+                    {downloadingId === candidate.id ? '加载中…' : `${candidate.downloads} 下载`}
+                  </em>
                 </button>
               ))}
             </div>
           )}
         </div>
 
-        <aside
+        <SidePane
           id="local-side-panel"
-          className="side-panel local-side"
-          style={{ width: sideCollapsed ? 0 : sideWidth, borderLeftWidth: sideCollapsed ? 0 : undefined }}
-          aria-label="本地视频右栏"
-        >
-          {!sideCollapsed && <div className="side-resizer" title="拖拽调整宽度" onMouseDown={startSideResize} />}
-          <div className="side-panel-inner" style={{ width: sideWidth }}>
-            <div className="side-tabs" role="tablist" aria-label="本地视频右栏标签">
-              <button
-                id="local-subs-tab"
-                role="tab"
-                aria-selected={sideTab === 'subs'}
-                aria-controls="local-subs-panel"
-                className={sideTab === 'subs' ? 'selected' : ''}
-                onClick={() => setSideTab('subs')}
-              >字幕</button>
-              <div className={`local-playlist-tab${sideTab === 'playlist' ? ' selected' : ''}`}>
-                <button
-                  id="local-playlist-tab"
-                  role="tab"
-                  aria-selected={sideTab === 'playlist'}
-                  aria-controls="local-playlist-panel"
-                  onClick={() => setSideTab('playlist')}
-                >播放列表</button>
-                <span className="local-playlist-refresh" ref={setPlaylistRefresh} />
-              </div>
-            </div>
-            <div
-              id="local-subs-panel"
-              className="local-tab-panel"
-              role="tabpanel"
-              aria-labelledby="local-subs-tab"
-              hidden={sideTab !== 'subs'}
-              onMouseEnter={() => {
-                captionHoverRef.current = true
-                cancelHoverClose()
-              }}
-              onMouseLeave={onCaptionLeave}
-            >
-              <SubtitlePanel
-                key={JSON.stringify([media?.url, subtitleName])}
-                cues={shiftedCues}
-                windowed
-                time={time}
-                hasCaptions={!!media}
-                onSeek={controls.seekTo}
-                onWordSelect={openSelection}
-                onWordHover={hoverTranslate ? hoverWord : undefined}
-                showZh={showZh}
-                zhLines={zhLines}
-                zhLoading={zhLoading}
-                onShowZhChange={toggleZh}
-                knownWords={knownWords}
-                savedTranslations={savedTranslations}
-                hasZhNative={hasZhNative}
-                zhOffset={zhOffset}
-                onZhOffset={adjustZhOffset}
-                onExport={exportSubtitles}
-              />
-            </div>
-            <div id="local-playlist-panel" className="local-tab-panel" role="tabpanel" aria-labelledby="local-playlist-tab" hidden={sideTab !== 'playlist'}>
-              <LocalPlaylist
-                currentPath={media?.path}
-                openingPath={openingVideoPath}
-                onPlay={(filePath) => void openPlaylistVideo(filePath)}
-                actionsContainer={playlistActions}
-                refreshContainer={playlistRefresh}
-                onShowPlaylist={() => {
-                  setSideTab('playlist')
-                  if (sideCollapsed) toggleSide()
-                }}
-              />
-            </div>
-            {/* 切句条：固定在右栏底部，字幕 / 播放列表两个页签共用 */}
-            <SentenceBar controls={controls} disabled={shiftedCues.length === 0} playDisabled={!media} />
-          </div>
-        </aside>
+          ariaLabel="本地视频右栏"
+          collapsed={sideCollapsed}
+          width={sideWidth}
+          onResizeStart={startSideResize}
+          tab={sideTab}
+          onTabChange={(v) => setSideTab(v as SideTab)}
+          tabs={[
+            {
+              value: 'subs',
+              label: '字幕',
+              keepMounted: true,
+              content: (
+                <div
+                  id="local-subs-panel"
+                  className="flex min-h-0 flex-1 flex-col"
+                  onMouseEnter={() => {
+                    captionHoverRef.current = true
+                    cancelHoverClose()
+                  }}
+                  onMouseLeave={onCaptionLeave}
+                >
+                  <SubtitlePanel
+                    key={JSON.stringify([media?.url, subtitleName])}
+                    cues={shiftedCues}
+                    windowed
+                    time={time}
+                    // 没打开视频时提示"打开一个视频"；已打开但没有字幕时提示"没有英文字幕"，查找 / 下载中显示骨架
+                    hasCaptions={!media}
+                    loading={searching || downloadingId !== null}
+                    onSeek={controls.seekTo}
+                    onWordSelect={openSelection}
+                    onWordHover={hoverTranslate ? hoverWord : undefined}
+                    showZh={showZh}
+                    zhLines={zhLines}
+                    zhLoading={zhLoading}
+                    onShowZhChange={toggleZh}
+                    knownWords={knownWords}
+                    savedTranslations={savedTranslations}
+                    hasZhNative={hasZhNative}
+                    zhOffset={zhOffset}
+                    onZhOffset={adjustZhOffset}
+                    onExport={exportSubtitles}
+                    extraMenu={extraMenu}
+                  />
+                </div>
+              )
+            },
+            {
+              value: 'playlist',
+              label: '播放列表',
+              // 必须常驻：播放列表经 portal 把"添加文件夹"渲染在页头
+              keepMounted: true,
+              extra: <span className="local-playlist-refresh inline-flex shrink-0" ref={setPlaylistRefresh} />,
+              content: (
+                <LocalPlaylist
+                  currentPath={media?.path}
+                  openingPath={openingVideoPath}
+                  onPlay={(filePath) => void openPlaylistVideo(filePath)}
+                  actionsContainer={playlistActions}
+                  refreshContainer={playlistRefresh}
+                  onShowPlaylist={() => {
+                    setSideTab('playlist')
+                    if (sideCollapsed) toggleSide()
+                  }}
+                />
+              )
+            }
+          ]}
+          // 切句条：固定在右栏底部，字幕 / 播放列表两个页签共用
+          footer={<SentenceBar controls={controls} disabled={shiftedCues.length === 0} playDisabled={!media} />}
+        />
       </div>
     </div>
   )

@@ -2,11 +2,19 @@ import { useEffect, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
 import type { LocalVideoFolder } from '../../../shared/local-media'
 import { api } from '../api'
-import RefreshIcon from './icons/RefreshIcon'
-import CloseIcon from './icons/CloseIcon'
-import PlayIcon from './icons/PlayIcon'
-import FolderPlusIcon from './icons/FolderPlusIcon'
-import PlayerIconButton from './PlayerIconButton'
+import {
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  FolderOpen,
+  FolderPlus,
+  Loader2,
+  Play,
+  RefreshCw,
+  X
+} from 'lucide-react'
+import { cn } from '@renderer/lib/utils'
+import { IconButton } from './ui/icon-button'
 
 interface Props {
   currentPath?: string
@@ -88,69 +96,103 @@ export default function LocalPlaylist({ currentPath, openingPath, onPlay, action
   }
 
   return (
-    <div className="local-playlist">
+    <div className="local-playlist ui-v2 flex min-h-0 min-w-0 flex-1 flex-col">
       {actionsContainer && createPortal(
-        <PlayerIconButton label="添加文件夹" disabled={busy} onClick={() => void addFolder()}>
-          <FolderPlusIcon />
-        </PlayerIconButton>,
+        <IconButton label="添加文件夹" disabled={busy} onClick={() => void addFolder()}>
+          <FolderPlus />
+        </IconButton>,
         actionsContainer
       )}
       {refreshContainer && createPortal(
-        <PlayerIconButton label="刷新播放列表" disabled={busy} onClick={() => void refresh()}>
-          <RefreshIcon />
-        </PlayerIconButton>,
+        <IconButton label="刷新播放列表" disabled={busy} onClick={() => void refresh()}>
+          <RefreshCw className={busy ? 'animate-spin' : undefined} />
+        </IconButton>,
         refreshContainer
       )}
-      {error && <p className="local-playlist-message" role="alert">{error}</p>}
-      {busy && <p className="local-playlist-message" role="status">正在读取文件夹…</p>}
-      <div className="local-playlist-folders">
-        {!busy && !folders.length && <p className="local-playlist-message">添加视频所在的文件夹，点击视频即可播放</p>}
-        {folders.map((folder) => (
-          <section className="local-playlist-folder" key={folder.path}>
-            <div className="local-playlist-folder-header">
-              <button
-                className="local-playlist-folder-toggle"
-                aria-expanded={!collapsed.has(folder.path)}
-                title={folder.path}
-                onClick={() => toggleFolder(folder.path)}
-              >
-                <span aria-hidden="true">{collapsed.has(folder.path) ? '▸' : '▾'}</span>
-                <b>{folder.name}</b>
-                <small>{folder.videos.length}</small>
-              </button>
-              <button
-                disabled={busy}
-                className="local-playlist-remove"
-                aria-label={`将 ${folder.name} 移出播放列表`}
-                title="移出播放列表"
-                onClick={() => void removeFolder(folder.path)}
-              >
-                <CloseIcon />
-              </button>
-            </div>
-            {!collapsed.has(folder.path) && (
-              <div className="local-playlist-videos">
-                {folder.error && <p className="local-playlist-message" role="alert">{folder.error}</p>}
-                {!folder.error && !folder.videos.length && <p className="local-playlist-message">此文件夹中没有支持的视频文件</p>}
-                {folder.videos.map((video) => (
-                  <button
-                    key={video.path}
-                    className={`local-playlist-video${currentPath === video.path ? ' selected' : ''}`}
-                    aria-current={currentPath === video.path ? 'true' : undefined}
-                    disabled={openingPath !== null}
-                    title={video.name}
-                    onClick={() => onPlay(video.path)}
-                  >
-                    <PlayIcon />
-                    <span>{video.name}</span>
-                    {openingPath === video.path && <small>打开中…</small>}
-                  </button>
-                ))}
+      {error && <Message tone="error">{error}</Message>}
+      {busy && <Message tone="busy">正在读取文件夹…</Message>}
+      <div className="local-playlist-folders min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        {!busy && !folders.length && <Message tone="empty">添加视频所在的文件夹，点击视频即可播放</Message>}
+        {folders.map((folder) => {
+          const open = !collapsed.has(folder.path)
+          const Arrow = open ? ChevronDown : ChevronRight
+          return (
+            <section className="local-playlist-folder mb-1" key={folder.path}>
+              <div className="local-playlist-folder-header flex items-center gap-0.5">
+                <button
+                  type="button"
+                  className="local-playlist-folder-toggle flex min-w-0 flex-1 items-center gap-1.5 rounded-[8px] px-2 py-1.5 text-left text-[13px] text-fg-2 outline-none transition-colors duration-150 hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-ring/50"
+                  aria-expanded={open}
+                  title={folder.path}
+                  onClick={() => toggleFolder(folder.path)}
+                >
+                  <Arrow className="size-3.5 shrink-0 text-fg-3" aria-hidden />
+                  <b className="min-w-0 flex-1 truncate font-medium">{folder.name}</b>
+                  <small className="text-xs tabular-nums text-fg-3">{folder.videos.length}</small>
+                </button>
+                <IconButton
+                  label="移出播放列表"
+                  aria-label={`将 ${folder.name} 移出播放列表`}
+                  disabled={busy}
+                  className="local-playlist-remove text-fg-3"
+                  onClick={() => void removeFolder(folder.path)}
+                >
+                  <X />
+                </IconButton>
               </div>
-            )}
-          </section>
-        ))}
+              {open && (
+                <div className="local-playlist-videos pl-3">
+                  {folder.error && <Message tone="error">{folder.error}</Message>}
+                  {!folder.error && !folder.videos.length && <Message tone="empty">此文件夹中没有支持的视频文件</Message>}
+                  {folder.videos.map((video) => {
+                    const current = currentPath === video.path
+                    return (
+                      <button
+                        type="button"
+                        key={video.path}
+                        className={cn(
+                          'local-playlist-video flex w-full items-center gap-2 rounded-[8px] px-2 py-1.5 text-left text-xs outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-default',
+                          current ? 'selected bg-brand-soft text-fg' : 'text-fg-2 hover:bg-hover hover:text-fg disabled:hover:bg-transparent'
+                        )}
+                        aria-current={current ? 'true' : undefined}
+                        disabled={openingPath !== null}
+                        title={video.name}
+                        onClick={() => onPlay(video.path)}
+                      >
+                        <Play className={cn('size-3 shrink-0', current ? 'fill-current text-brand-text' : 'text-fg-3')} aria-hidden />
+                        <span className="min-w-0 flex-1 truncate">{video.name}</span>
+                        {openingPath === video.path && (
+                          <small className="inline-flex shrink-0 items-center gap-1 text-fg-3">
+                            <Loader2 className="size-3 animate-spin" aria-hidden />
+                            打开中…
+                          </small>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </section>
+          )
+        })}
       </div>
     </div>
+  )
+}
+
+/** 列表里的提示语：错误（role=alert）/ 读取中（role=status）/ 空 */
+function Message({ tone, children }: { tone: 'error' | 'busy' | 'empty'; children: string }): JSX.Element {
+  const Icon = tone === 'error' ? CircleAlert : tone === 'busy' ? Loader2 : FolderOpen
+  return (
+    <p
+      className={cn(
+        'local-playlist-message mx-2 my-2.5 flex items-start gap-1.5 text-xs leading-relaxed',
+        tone === 'error' ? 'text-danger' : 'text-fg-3'
+      )}
+      role={tone === 'error' ? 'alert' : tone === 'busy' ? 'status' : undefined}
+    >
+      <Icon className={cn('mt-0.5 size-3.5 shrink-0', tone === 'busy' && 'animate-spin')} aria-hidden />
+      {children}
+    </p>
   )
 }
