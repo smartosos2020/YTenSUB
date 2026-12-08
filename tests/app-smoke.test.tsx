@@ -97,7 +97,7 @@ vi.mock('../src/renderer/src/hooks/useLocalAudioFallback', () => ({
   useLocalAudioFallback: () => ({ kind: 'idle' })
 }))
 
-const { act, cleanup, fireEvent, render } = await import('@testing-library/react')
+const { act, cleanup, fireEvent, render, within } = await import('@testing-library/react')
 const { default: App } = await import('../src/renderer/src/App')
 const { VOCAB_CHANGED_EVENT } = await import('../src/renderer/src/api')
 
@@ -192,6 +192,21 @@ describe('App 冒烟', () => {
     await act(async () => { fireEvent.click(view.getByRole('link', { name: '浏览' })) })
     fireEvent.keyDown(document.body, { key: ' ' })
     expect(webview.executeJavaScript).toHaveBeenCalledTimes(1)
+    view.unmount()
+  })
+
+  it('观看页右栏有 字幕 / 本片生词 / 收藏夹 三个页签，各自显示空状态', async () => {
+    const view = render(<MantineProvider><App /></MantineProvider>)
+    await act(async () => { await Promise.resolve() })
+    const pane = within(view.getByRole('complementary', { name: '观看页右栏' }))
+    expect(pane.getAllByRole('tab').map((t) => t.textContent)).toEqual(['字幕', '本片生词', '收藏夹'])
+    expect(pane.getByRole('tab', { name: '字幕' }).getAttribute('aria-selected')).toBe('true')
+    await act(async () => { fireEvent.mouseDown(pane.getByRole('tab', { name: '收藏夹' })) })
+    expect(await pane.findByText('还没有收藏，点标题栏收藏按钮收藏当前视频')).toBeTruthy()
+    await act(async () => { fireEvent.mouseDown(pane.getByRole('tab', { name: '本片生词' })) })
+    expect(pane.getByText('这个视频还没有收过生词')).toBeTruthy()
+    // 切句条在右栏底部，三个页签共用
+    expect(pane.getByRole('button', { name: '单句循环当前字幕' })).toBeTruthy()
     view.unmount()
   })
 

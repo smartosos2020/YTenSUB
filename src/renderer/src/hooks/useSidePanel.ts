@@ -6,16 +6,19 @@ const SIDE_WIDTH_DEFAULT = 320
 const SIDE_WIDTH_MIN = 260
 const SIDE_WIDTH_MAX = 640
 
+/** 右栏页签：观看页 字幕 / 本片生词 / 收藏夹；本地页 字幕 / 播放列表 */
+export type SideTab = 'subs' | 'vocab' | 'favs' | 'playlist'
+
 export interface SidePanelState {
-  sideTab: 'subs' | 'favs' | 'playlist'
-  setSideTab: (t: 'subs' | 'favs' | 'playlist') => void
+  sideTab: SideTab
+  setSideTab: (t: SideTab) => void
   sideCollapsed: boolean
   toggleSide: () => void
   sideWidth: number
   startSideResize: (e: React.MouseEvent) => void
 }
 
-/** 右侧标签面板：字幕/收藏切换、收缩（开关在标题栏右侧分组的“右栏”按钮）、左缘拖拽调宽，状态持久化 */
+/** 右侧标签面板：页签切换（不持久化）、收缩（开关在标题栏右侧分组的“右栏”按钮）、左缘拖拽调宽，状态持久化 */
 export function useSidePanel(storageKey = 'ytensub:side'): SidePanelState {
   const [sideTab, setSideTab] = useState<SidePanelState['sideTab']>('subs')
   const [sideCollapsed, setSideCollapsed] = usePersistentState<boolean>(

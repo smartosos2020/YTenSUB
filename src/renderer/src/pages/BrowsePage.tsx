@@ -17,7 +17,7 @@ import { publishBrowseBar, publishSide, registerBrowseActions, registerSideToggl
 import { mapsEqual, setsEqual, useStableByContent } from '../lib/stable'
 import { captionFontCss } from '../caption-fonts'
 import { registerGuestAudio } from '../guest-audio'
-import { useSidePanel } from '../hooks/useSidePanel'
+import { useSidePanel, type SideTab } from '../hooks/useSidePanel'
 import { useGuestTheme } from '../hooks/useGuestTheme'
 import { toast } from 'sonner'
 import { useZhSubtitles } from '../hooks/useZhSubtitles'
@@ -27,6 +27,10 @@ import { useSentenceControls } from '../hooks/useSentenceControls'
 import { useWatchShortcuts } from '../hooks/useWatchShortcuts'
 import SubtitlePanel, { WordSelection } from '../components/SubtitlePanel'
 import { SentenceBar } from '../components/watch/SentenceBar'
+import { SidePane } from '../components/watch/SidePane'
+import { VideoVocabTab } from '../components/watch/VideoVocabTab'
+import { videoVocab } from '../lib/video-vocab'
+import { Minimize } from 'lucide-react'
 import FavoritesTab from '../components/FavoritesTab'
 import CaptionOverlay from '../components/CaptionOverlay'
 import { normalizeCaptionPosition } from '../lib/caption-position'
@@ -140,6 +144,9 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
   // 内容不变时沿用旧引用：生词广播（复习、他页增删）不应让整张字幕列表的 memo 失效
   const vocabWords = useStableByContent(knownLemmas, setsEqual)
   const savedTranslations = useStableByContent(glossMap, mapsEqual)
+  // 右栏"本片生词"：当前视频收过的词，按出现时间排
+  const currentVideoId = video?.videoId ?? null
+  const thisVideoVocab = useMemo(() => videoVocab(vocabList, currentVideoId), [vocabList, currentVideoId])
   // 应用主题：useGuestTheme 同步到 YouTube guest 页面
   const [theme, setTheme] = useState<Theme>('night')
 
@@ -853,54 +860,50 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
             onPositionChange={saveCaptionPosition}
           />
         </div>
-        {/* 保持挂载，width 过渡到 0 实现与左侧一致的收缩动效（inner 固定为当前面板宽度防重排抖动） */}
-        <div className="side-panel" style={{ width: sideCollapsed ? 0 : sideWidth }}>
-          {!sideCollapsed && (
-            <div className="side-resizer" title="拖拽调整宽度" onMouseDown={startSideResize} />
-          )}
-          <div className="side-panel-inner" style={{ width: sideWidth }}>
-            <div className="side-tabs">
-              <button
-                className={sideTab === 'subs' ? 'selected' : ''}
-                onClick={() => setSideTab('subs')}
-              >
-                字幕
-              </button>
-              <button
-                className={sideTab === 'favs' ? 'selected' : ''}
-                onClick={() => setSideTab('favs')}
-              >
-                收藏
-              </button>
-            </div>
-            {sideTab === 'subs' ? (
-              <SubtitlePanel
-                cues={cues}
-                windowed
-                activeIdx={safeActiveIdx}
-                hasCaptions={hasCaptions}
-                onSeek={seekTo}
-                onWordSelect={openSelection}
-                onWordHover={hoverTranslate ? hoverWord : undefined}
-                showZh={showZh}
-                zhLines={zhLines}
-                zhLoading={zhLoading}
-                onShowZhChange={toggleZh}
-                knownWords={vocabWords}
-                savedTranslations={savedTranslations}
-                hasZhNative={hasZhNative}
-                zhOffset={zhOffset}
-                onZhOffset={adjustZhOffset}
-                onExport={exportSubs}
-                loading={extracting}
-              />
-            ) : (
-              <FavoritesTab />
-            )}
-            {/* 切句条：固定在右栏底部，字幕 / 收藏两个页签共用 */}
-            <SentenceBar controls={controls} disabled={cues.length === 0} />
-          </div>
-        </div>
+        <SidePane
+          collapsed={sideCollapsed}
+          width={sideWidth}
+          onResizeStart={startSideResize}
+          tab={sideTab}
+          onTabChange={(v) => setSideTab(v as SideTab)}
+          ariaLabel="观看页右栏"
+          tabs={[
+            {
+              value: 'subs',
+              label: '字幕',
+              content: (
+                <SubtitlePanel
+                  cues={cues}
+                  windowed
+                  activeIdx={safeActiveIdx}
+                  hasCaptions={hasCaptions}
+                  onSeek={seekTo}
+                  onWordSelect={openSelection}
+                  onWordHover={hoverTranslate ? hoverWord : undefined}
+                  showZh={showZh}
+                  zhLines={zhLines}
+                  zhLoading={zhLoading}
+                  onShowZhChange={toggleZh}
+                  knownWords={vocabWords}
+                  savedTranslations={savedTranslations}
+                  hasZhNative={hasZhNative}
+                  zhOffset={zhOffset}
+                  onZhOffset={adjustZhOffset}
+                  onExport={exportSubs}
+                  loading={extracting}
+                />
+              )
+            },
+            {
+              value: 'vocab',
+              label: '本片生词',
+              content: <VideoVocabTab items={thisVideoVocab} onSeek={seekTo} onOpenWord={openSelection} />
+            },
+            { value: 'favs', label: '收藏夹', content: <FavoritesTab /> }
+          ]}
+          // 切句条：固定在右栏底部，三个页签共用
+          footer={<SentenceBar controls={controls} disabled={cues.length === 0} />}
+        />
       </div>
       {selection && video && (
         <TranslatePopup
@@ -931,9 +934,16 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
         />
       )}
       {fsMode && (
-        <button className="fs-exit" onClick={exitFs}>
-          退出全屏 (Esc)
-        </button>
+        <div className="ui-v2 fixed top-3 right-3 z-[200]">
+          <button
+            type="button"
+            className="fs-exit inline-flex h-8 items-center gap-1.5 rounded-[10px] border border-line bg-glass px-3 text-[13px] text-fg opacity-80 shadow-[0_4px_16px_rgba(0,0,0,0.25)] outline-none transition-opacity duration-150 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-4"
+            onClick={exitFs}
+          >
+            <Minimize />
+            退出全屏 (Esc)
+          </button>
+        </div>
       )}
     </div>
   )
