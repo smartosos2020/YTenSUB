@@ -13,3 +13,6 @@ docs-internal/
 !.env.example
 .dev.vars
 .wrangler/
+
+# brainstorming mockups
+.superpowers/
