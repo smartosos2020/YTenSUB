@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef } from 'react'
+import { memo, useCallback, useEffect, useRef, type JSX } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Cue, findActiveCueIndex } from '../../../shared/captions'
 import WordSpans from './WordSpans'

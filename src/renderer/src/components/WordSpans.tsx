@@ -1,6 +1,6 @@
 import { lemmatize, onLemmatizerReady, useLemmaVersion } from '../lemma'
 import { cleanWord } from '../../../shared/lemma'
-import { memo, useEffect, useRef } from 'react'
+import { memo, useEffect, useRef, type JSX } from 'react'
 
 interface Token {
   /** 原始片段（含首尾标点或空白） */

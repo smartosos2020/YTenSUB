@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type JSX } from 'react'
 import { api } from '../api'
 import { CEFR_LEVELS, CefrLevel, FAV_TAG_PRESETS, Favorite, Folder } from '../../../shared/types'
 

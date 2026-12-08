@@ -1,5 +1,7 @@
 import { strokeIcon } from './strokeIcon'
 
+import type { JSX } from 'react'
+
 /** 侧栏导航：生词本（书） */
 export default function BookIcon(): JSX.Element {
   return strokeIcon(

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import { api } from '../api'
 import { speakWord } from '../speech'
 import { MASTERED_LEVEL, VocabItem } from '../../../shared/types'

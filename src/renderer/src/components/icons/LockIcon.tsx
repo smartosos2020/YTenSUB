@@ -1,5 +1,7 @@
 import { strokeIcon } from './strokeIcon'
 
+import type { JSX } from 'react'
+
 /** 锁定态（付费墙/免费额度外用） */
 export default function LockIcon(): JSX.Element {
   return strokeIcon(

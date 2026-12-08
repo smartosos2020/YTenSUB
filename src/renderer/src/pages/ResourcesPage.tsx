@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { ActionIcon, Button, Checkbox, Loader, Modal, NumberInput, TextInput, Tooltip } from '@mantine/core'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api'

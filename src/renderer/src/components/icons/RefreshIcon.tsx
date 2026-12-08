@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 /** Feather refresh-cw icon. */
 export default function RefreshIcon(): JSX.Element {
   return (

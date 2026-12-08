@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type JSX } from 'react'
 import { api } from '../api'
 // 图标复制自 resources/icon.png（vite 构建无法引用 renderer 根目录外的文件）
 import iconUrl from '../assets/icon.png'

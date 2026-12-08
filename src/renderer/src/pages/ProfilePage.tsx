@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import { Button, TextInput } from '@mantine/core'
 import { api } from '../api'
 import { AuthSession, Entitlement, Plan, fetchAnnounce, fetchEntitlement, login, logout as revokeSession, redeemCard, requestCode, submitChannel } from '../../../shared/auth-api'

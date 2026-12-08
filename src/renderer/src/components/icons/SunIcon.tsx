@@ -1,5 +1,7 @@
 import { strokeIcon } from './strokeIcon'
 
+import type { JSX } from 'react'
+
 /** 主题切换：白天（太阳） */
 export default function SunIcon(): JSX.Element {
   return strokeIcon(

@@ -1,5 +1,7 @@
 import { strokeIcon } from './strokeIcon'
 
+import type { JSX } from 'react'
+
 /** 侧栏导航：设置（齿轮） */
 export default function GearIcon(): JSX.Element {
   return strokeIcon(

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type JSX } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, FAVS_CHANGED_EVENT } from '../api'
 import { openVideoInBrowse } from '../lib/open-video'

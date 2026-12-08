@@ -40,7 +40,7 @@ export function audioSchedulePoint(options: {
  * 视频本身继续走浏览器硬件解码，不转码，也不产生临时媒体文件。
  */
 export function useLocalAudioFallback(
-  videoRef: RefObject<HTMLVideoElement>,
+  videoRef: RefObject<HTMLVideoElement | null>,
   mediaUrl: string | null,
   enabled = true
 ): LocalAudioState {

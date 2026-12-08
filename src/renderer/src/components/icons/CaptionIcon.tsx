@@ -1,5 +1,7 @@
 import { strokeIcon } from './strokeIcon'
 
+import type { JSX } from 'react'
+
 /** 侧栏底部：字幕浮层开关（CC 图标） */
 export default function CaptionIcon(): JSX.Element {
   return strokeIcon(

@@ -1,5 +1,7 @@
 import { strokeIcon } from './strokeIcon'
 
+import type { JSX } from 'react'
+
 /** 侧栏导航：复习（循环箭头） */
 export default function RepeatIcon(): JSX.Element {
   return strokeIcon(

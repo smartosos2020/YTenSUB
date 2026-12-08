@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { api } from '../api'
 import { speakWord } from '../speech'
 import { lemmatize, loadLemmatizer } from '../lemma'

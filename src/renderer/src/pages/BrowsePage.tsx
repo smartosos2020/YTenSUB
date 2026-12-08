@@ -1,5 +1,5 @@
 import { formatSubtitleGloss } from '../../../shared/subtitle-gloss'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { useLocation, useSearchParams } from 'react-router-dom'
 import type { WebviewTag } from 'electron'
 import { api, SETTINGS_CHANGED_EVENT, VOCAB_CHANGED_EVENT } from '../api'

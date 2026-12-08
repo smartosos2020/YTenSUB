@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 /** 图标源文件：user-speak-svgrepo-com.svg（svgrepo；fill 统一为 currentColor 随主题变色） */
 export default function UserSpeakIcon(): JSX.Element {
   return (

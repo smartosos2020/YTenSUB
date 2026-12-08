@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type JSX } from 'react'
 import { Button } from '@mantine/core'
 import { CefrLevel } from '../../../shared/types'
 import { LEVEL_TEST_WORDS, LevelAnswer, estimateLevelFromAnswers } from '../../../shared/level-test'

@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 /** 图标源文件：rocket-svgrepo-com.svg（svgrepo；stroke 统一为 currentColor 随主题变色） */
 export default function RocketIcon(): JSX.Element {
   return (

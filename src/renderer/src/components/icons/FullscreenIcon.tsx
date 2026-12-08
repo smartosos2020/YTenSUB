@@ -1,5 +1,7 @@
 import { strokeIcon } from './strokeIcon'
 
+import type { JSX } from 'react'
+
 /** Lucide maximize/minimize (ISC/MIT), see resources/licenses/lucide.txt. */
 export default function FullscreenIcon({ exit = false }: { exit?: boolean }): JSX.Element {
   return strokeIcon(exit ? (

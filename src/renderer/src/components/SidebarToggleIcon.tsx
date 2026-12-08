@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 /**
  * 侧栏收缩/展开图标（源自 sidebar-toggle.svg，面板在左）。
  * mirrored=true 时水平镜像（面板在右），用于右侧面板开关。

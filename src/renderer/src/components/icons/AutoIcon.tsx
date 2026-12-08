@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 /** 主题切换：跟随系统（半明半暗圆） */
 export default function AutoIcon(): JSX.Element {
   return (

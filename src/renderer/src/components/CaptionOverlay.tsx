@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { Cue, findActiveCueIndex } from '../../../shared/captions'
 import { CaptionTexture } from '../../../shared/types'
 import { captionTextureStyle } from '../caption-style'

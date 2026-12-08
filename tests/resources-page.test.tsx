@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../src/renderer/src/api', () => ({ api: mocks }))
 import ResourcesPage from '../src/renderer/src/pages/ResourcesPage'
 
+import type { JSX } from 'react'
+
 const settings = { directory: 'C:\\Downloads', downloadLimitKB: 0, uploadLimitKB: 128, seedAfterDownload: false }
 const hash = 'a'.repeat(40)
 beforeAll(() => {

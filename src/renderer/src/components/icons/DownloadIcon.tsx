@@ -1,5 +1,7 @@
 import { strokeIcon } from './strokeIcon'
 
+import type { JSX } from 'react'
+
 /** Feather download (MIT), see resources/licenses/lucide.txt. */
 export default function DownloadIcon(): JSX.Element {
   return strokeIcon(<>

@@ -1,5 +1,7 @@
 import { strokeIcon } from './strokeIcon'
 
+import type { JSX } from 'react'
+
 /** 侧栏导航：本地视频文件 */
 export default function LocalVideoIcon(): JSX.Element {
   return strokeIcon(

@@ -1,5 +1,7 @@
 import { strokeIcon } from './strokeIcon'
 
+import type { JSX } from 'react'
+
 /** 侧栏导航：我的（人形） */
 export default function UserIcon(): JSX.Element {
   return strokeIcon(

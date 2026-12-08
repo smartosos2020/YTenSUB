@@ -1,5 +1,7 @@
 import { strokeIcon } from './strokeIcon'
 
+import type { JSX } from 'react'
+
 /** Lucide folder-open (ISC), see resources/licenses/lucide.txt. */
 export default function FolderOpenIcon(): JSX.Element {
   return strokeIcon(

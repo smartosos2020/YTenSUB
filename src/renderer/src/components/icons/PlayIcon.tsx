@@ -1,5 +1,7 @@
 import { strokeIcon } from './strokeIcon'
 
+import type { JSX } from 'react'
+
 /** 侧栏导航：浏览（播放圆钮） */
 export default function PlayIcon(): JSX.Element {
   return strokeIcon(

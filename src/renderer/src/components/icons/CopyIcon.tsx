@@ -1,5 +1,7 @@
 import { strokeIcon } from './strokeIcon'
 
+import type { JSX } from 'react'
+
 /** 复制到剪贴板 */
 export default function CopyIcon(): JSX.Element {
   return strokeIcon(

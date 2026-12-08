@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 /** 精选（指南针）图标：线性，currentColor 随主题 */
 export default function CompassIcon(): JSX.Element {
   return (

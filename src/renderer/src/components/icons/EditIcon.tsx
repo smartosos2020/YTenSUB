@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 /** 铅笔（编辑）图标：线性，currentColor 随主题 */
 export default function EditIcon(): JSX.Element {
   return (

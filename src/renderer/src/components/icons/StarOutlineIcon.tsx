@@ -1,5 +1,7 @@
 import { strokeIcon } from './strokeIcon'
 
+import type { JSX } from 'react'
+
 /** 侧栏导航：收藏（描边星形） */
 export default function StarOutlineIcon(): JSX.Element {
   return strokeIcon(

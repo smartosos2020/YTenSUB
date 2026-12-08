@@ -1,5 +1,7 @@
 import { strokeIcon } from './strokeIcon'
 
+import type { JSX } from 'react'
+
 /** 搜索（放大镜） */
 export default function SearchIcon(): JSX.Element {
   return strokeIcon(

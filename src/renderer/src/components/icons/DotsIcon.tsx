@@ -1,5 +1,7 @@
 import { strokeIcon } from './strokeIcon'
 
+import type { JSX } from 'react'
+
 /** 更多操作（三点，精选卡片反馈菜单入口用） */
 export default function DotsIcon(): JSX.Element {
   return strokeIcon(

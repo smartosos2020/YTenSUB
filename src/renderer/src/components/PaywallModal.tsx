@@ -3,6 +3,8 @@ import { Button } from '@mantine/core'
 import { FREE_DAILY_QUOTA } from '../../../shared/entitlement'
 import CloseIcon from './icons/CloseIcon'
 
+import type { JSX } from 'react'
+
 /**
  * 档位对比文案：以后改权益描述/价格只动这里。
  * 暂不出现真实价格与支付按钮（Phase C 才接支付）。

@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 interface Props {
   /** 当前页（0 基） */
   page: number

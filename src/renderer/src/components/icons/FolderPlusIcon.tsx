@@ -1,5 +1,7 @@
 import { strokeIcon } from './strokeIcon'
 
+import type { JSX } from 'react'
+
 /** Lucide folder-plus (ISC), see resources/licenses/lucide.txt. */
 export default function FolderPlusIcon(): JSX.Element {
   return strokeIcon(

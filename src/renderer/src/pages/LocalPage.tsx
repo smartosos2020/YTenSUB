@@ -1,4 +1,13 @@
-import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  type MouseEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+} from 'react'
 import { Button, TextInput } from '@mantine/core'
 import { formatSubtitleGloss } from '../../../shared/subtitle-gloss'
 import {
