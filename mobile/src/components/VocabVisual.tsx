@@ -1,0 +1,90 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native'
+import type { VocabItem } from '../lib/storage'
+import { MobileVocabVisual, vocabVisualGet } from '../lib/vocabVisual'
+import { useTheme } from '../lib/theme'
+
+export function visualSourceName(v: MobileVocabVisual): string {
+  const source = v.source === 'noto' ? 'Noto Emoji' : v.source === 'openverse' ? 'Openverse' : 'Wikimedia Commons'
+  return `${v.creator || source}${v.license ? ` · ${v.license}` : ''}`
+}
+
+/** 单词配图：挂载就取图；refresh() = 换一张 / 重新匹配。只采用最后一次请求的结果，卸载后不再 setState */
+export function useVocabVisual(item: VocabItem | null, enabled = true): {
+  visual: MobileVocabVisual | null
+  loading: boolean
+  refresh: () => void
+} {
+  const [visual, setVisual] = useState<MobileVocabVisual | null>(null)
+  const [loading, setLoading] = useState(enabled && item !== null)
+  const reqRef = useRef(0)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const load = useCallback(
+    (refresh: boolean): void => {
+      if (!item) return
+      const req = ++reqRef.current
+      const current = (): boolean => mountedRef.current && reqRef.current === req
+      setLoading(true)
+      if (!refresh) setVisual(null)
+      void vocabVisualGet(item, refresh)
+        .then((r) => {
+          if (current()) setVisual(r)
+        })
+        .catch(() => {
+          /* 配图失败按无图显示 */
+        })
+        .finally(() => {
+          if (current()) setLoading(false)
+        })
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只按词条身份重取
+    [item?.id, item?.text]
+  )
+
+  useEffect(() => {
+    if (enabled) load(false)
+  }, [enabled, load])
+
+  return { visual, loading, refresh: () => load(true) }
+}
+
+/** 配图本体（图片 / emoji / 加载中 / 无图） */
+export function VisualBox({
+  visual,
+  loading,
+  height,
+  emojiSize
+}: {
+  visual: MobileVocabVisual | null
+  loading: boolean
+  height: number
+  emojiSize: number
+}): React.JSX.Element {
+  const { p } = useTheme()
+  return (
+    <View style={[styles.box, { height, backgroundColor: p.hover }]}>
+      {loading && !visual ? (
+        <ActivityIndicator color={p.fg3} />
+      ) : visual?.uri ? (
+        <Image source={{ uri: visual.uri }} style={styles.image} resizeMode="contain" />
+      ) : visual?.emoji ? (
+        <Text style={{ fontSize: emojiSize, lineHeight: emojiSize * 1.2 }}>{visual.emoji}</Text>
+      ) : (
+        <Text style={[styles.empty, { color: p.fg3 }]}>暂无可靠配图</Text>
+      )}
+    </View>
+  )
+}
+
+const styles = StyleSheet.create({
+  box: { borderRadius: 12, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  image: { width: '100%', height: '100%' },
+  empty: { fontSize: 11 }
+})

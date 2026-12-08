@@ -46,6 +46,8 @@ const GOOGLE_UA =
 export interface OpenVideoRequest {
   videoId: string
   nonce: number
+  /** 可选：从这一秒开始播（学习页"跳到视频这一句"） */
+  startSec?: number
 }
 
 /** 给外层（返回键）用的方法 */
@@ -248,12 +250,18 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
   React.useEffect(() => {
     if (!openRequest) return
     onVideoHandled?.()
-    const target = watchUrl(openRequest.videoId)
-    if (!target) return
+    const base = watchUrl(openRequest.videoId)
+    if (!base) return
+    const start = openRequest.startSec !== undefined ? Math.max(0, Math.floor(openRequest.startSec)) : undefined
+    const target = start !== undefined ? `${base}&t=${start}s` : base
     lastExtractRef.current = '' // Reopening the same favorite must retry a previous failed load.
     captionJobRef.current++
     if (captionTimer.current) clearTimeout(captionTimer.current)
-    if (videoIdRef.current === openRequest.videoId) return // 已在播该视频：探针下一拍会重新加载字幕
+    if (videoIdRef.current === openRequest.videoId) {
+      // 已在播该视频：探针下一拍会重新加载字幕；带起播秒数时直接跳过去
+      if (start !== undefined) controller.seekTo(start)
+      return
+    }
     if (urlRef.current !== target) setUrl(target)
     else wvRef.current?.injectJavaScript(`location.assign(${JSON.stringify(target)});true;`)
     // eslint-disable-next-line react-hooks/exhaustive-deps

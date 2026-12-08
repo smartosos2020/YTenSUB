@@ -1,28 +1,43 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, Animated, Image, Linking, PanResponder, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { Alert, Animated, Linking, PanResponder, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native'
 import * as Speech from 'expo-speech'
-import { MASTERED_LEVEL, storageErrorMessage, VocabItem, vocabReview } from '../lib/storage'
-import { ThemeColors, useTheme } from '../lib/theme'
-import { VolumeIcon } from '../components/icons'
-import { MobileVocabVisual, vocabVisualGet } from '../lib/vocabVisual'
-import { isDue, shuffle } from '../../../src/shared/review'
+import * as Haptics from 'expo-haptics'
+import Volume2 from 'lucide-react-native/icons/volume-2'
+import { storageErrorMessage, VocabItem, vocabReview } from '../lib/storage'
+import { recordReview } from '../lib/review-stats'
+import { lemmatize } from '../lib/lemma'
+import { highlightParts } from '../lib/lookup'
+import { useTheme } from '../lib/theme'
+import { Btn } from '../components/Btn'
+import { useVocabVisual, VisualBox, visualSourceName } from '../components/VocabVisual'
+import { isDue, nextLevel, shuffle } from '../../../src/shared/review'
 
+/** 松手超过这个距离判定（手机 80px，PC 60px） */
 const GRADE_THRESHOLD = 80
+
+type Phase = 'review' | 'practice' | 'summary'
 
 interface Props {
   vocab: VocabItem[]
   onVocabChanged: () => void
+  /** 回到生词本（关闭全屏复习） */
+  onClose: () => void
 }
 
-/** 复习页：卡片式间隔重复。右滑=认识（升级），左滑=不认识（回 0 级，10 分钟后再见） */
-export default function ReviewScreen({ vocab, onVocabChanged }: Props): React.JSX.Element {
-  const { colors } = useTheme()
-  const styles = useMemo(() => makeStyles(colors), [colors])
+/**
+ * 全屏复习（设计 6.5）：先藏答案、点卡片翻面；左右滑或按钮判定，越过阈值盖章；
+ * 做完给小结，"再来一轮"只练本轮不认识的词（不写排期和统计）。
+ */
+export default function ReviewScreen({ vocab, onVocabChanged, onClose }: Props): React.JSX.Element {
+  const { p } = useTheme()
+  const [phase, setPhase] = useState<Phase>('review')
   const [queue, setQueue] = useState<VocabItem[] | null>(null)
   const [total, setTotal] = useState(0)
-  const [revealed, setRevealed] = useState(true)
-  const [visual, setVisual] = useState<MobileVocabVisual | null>(null)
-  const [visualLoading, setVisualLoading] = useState(false)
+  const [known, setKnown] = useState(0)
+  const [forgot, setForgot] = useState<VocabItem[]>([])
+  // 本轮翻面状态（换卡归位）；"常显释义"开关本次有效、默认关
+  const [flipped, setFlipped] = useState(false)
+  const [alwaysShow, setAlwaysShow] = useState(false)
   const dragX = useRef(new Animated.Value(0)).current
 
   // 队列只在进页时构建一次：评分后 onVocabChanged 刷新的 vocab 不再触发重洗（否则进度恒为 1/N）
@@ -30,54 +45,51 @@ export default function ReviewScreen({ vocab, onVocabChanged }: Props): React.JS
   useEffect(() => {
     if (initedRef.current) return
     initedRef.current = true
-    const now = Date.now()
-    const due = shuffle(vocab.filter((v) => isDue(v, now)))
+    const due = shuffle(vocab.filter((v) => isDue(v, Date.now())))
     setQueue(due)
     setTotal(due.length)
   }, [vocab])
 
-  const item = queue?.[0]
-  // 当前卡片 id：配图请求回来时比对，旧卡片的结果不显示到新卡片上
-  const currentIdRef = useRef<string | undefined>(item?.id)
-  currentIdRef.current = item?.id
+  const item = queue?.[0] ?? null
+  const revealed = alwaysShow || flipped
+  const { visual, loading, refresh } = useVocabVisual(item)
 
-  useEffect(() => {
-    let active = true
-    setVisual(null)
-    if (!item) return () => { active = false }
-    setVisualLoading(true)
-    void vocabVisualGet(item)
-      .then((result) => { if (active) setVisual(result) })
-      .catch(() => { /* 配图失败按无图显示 */ })
-      .finally(() => { if (active) setVisualLoading(false) })
-    return () => { active = false }
-  }, [item?.id])
+  const startRound = (words: VocabItem[], next: Phase): void => {
+    const q = shuffle(words)
+    setQueue(q)
+    setTotal(q.length)
+    setKnown(0)
+    setForgot([])
+    setFlipped(false)
+    setPhase(next)
+  }
 
-  const grade = (known: boolean): void => {
+  const grade = (ok: boolean): void => {
     if (!item) return
-    const level = known ? Math.min((item.reviewLevel ?? -1) + 1, MASTERED_LEVEL) : 0
-    vocabReview(item.id, level)
-      .then(onVocabChanged)
-      .catch((e) => Alert.alert('复习结果未保存', storageErrorMessage(e, '保存复习结果')))
-    setQueue((q) => (q ?? []).slice(1))
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {})
+    if (phase === 'review') {
+      const level = nextLevel(item.reviewLevel, ok)
+      vocabReview(item.id, level)
+        .then(() => recordReview(level))
+        .then(onVocabChanged)
+        .catch((e) => Alert.alert('复习结果未保存', storageErrorMessage(e, '保存复习结果')))
+    }
+    if (ok) setKnown((n) => n + 1)
+    else setForgot((f) => [...f, item])
+    setFlipped(false)
+    const rest = (queue ?? []).slice(1)
+    setQueue(rest)
+    if (rest.length === 0) setPhase('summary')
   }
 
   const gradeRef = useRef(grade)
   gradeRef.current = grade
 
-  const refreshVisual = (): void => {
-    if (!item) return
-    const id = item.id
-    setVisualLoading(true)
-    void vocabVisualGet(item, true)
-      .then((result) => { if (currentIdRef.current === id) setVisual(result) })
-      .catch(() => { /* 换图失败保持原样 */ })
-      .finally(() => { if (currentIdRef.current === id) setVisualLoading(false) })
-  }
-
   const pan = useRef(
     PanResponder.create({
-      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 10 && Math.abs(g.dx) > Math.abs(g.dy),
+      // 捕获阶段抢横向拖动：卡片里有可点区域和纵向滚动，横滑不能被它们吃掉
+      onMoveShouldSetPanResponderCapture: (_, g) => Math.abs(g.dx) > 10 && Math.abs(g.dx) > Math.abs(g.dy),
+      onPanResponderTerminationRequest: () => false,
       onPanResponderMove: (_, g) => dragX.setValue(g.dx),
       onPanResponderRelease: (_, g) => {
         if (g.dx <= -GRADE_THRESHOLD) gradeRef.current(false)
@@ -90,151 +102,226 @@ export default function ReviewScreen({ vocab, onVocabChanged }: Props): React.JS
     })
   ).current
 
-  if (queue === null) return <View style={styles.container} />
-  if (queue.length === 0 || !item) {
+  const sentence = useMemo(() => {
+    if (!item?.sentence) return null
+    const lemma = lemmatize(item.text)
+    return highlightParts(item.sentence, item.text, (t) => lemmatize(t.toLowerCase()) === lemma)
+  }, [item])
+
+  if (queue === null) return <View style={styles.flex} />
+
+  // ---------- 空 / 小结 ----------
+  if (phase === 'summary' || total === 0) {
+    const empty = total === 0
     return (
-      <View style={styles.container}>
-        <Text style={styles.header}>复习</Text>
-        <View style={styles.empty}>
-          <Text style={styles.emptyText}>
-            {total === 0 ? '今天没有到期的生词，去看看新视频吧' : '全部复习完了'}
-          </Text>
+      <View style={[styles.flex, styles.center, styles.pad]}>
+        <Text style={[styles.sumTitle, { color: p.fg }]}>
+          {empty ? '今天复习完了' : phase === 'summary' && forgot.length === 0 ? '全部认识，干得好' : '本轮完成'}
+        </Text>
+        {empty ? (
+          <Text style={[styles.sumSub, { color: p.fg2 }]}>今天没有到期的生词，去看看新视频吧</Text>
+        ) : (
+          <View style={styles.sumRow}>
+            <View style={[styles.sumBox, { backgroundColor: p.okSoft }]}>
+              <Text style={[styles.sumNum, { color: p.ok }]}>{known}</Text>
+              <Text style={[styles.sumLabel, { color: p.ok }]}>认识</Text>
+            </View>
+            <View style={[styles.sumBox, { backgroundColor: p.dangerSoft }]}>
+              <Text style={[styles.sumNum, { color: p.danger }]}>{forgot.length}</Text>
+              <Text style={[styles.sumLabel, { color: p.danger }]}>不认识</Text>
+            </View>
+          </View>
+        )}
+        <View style={styles.sumActions}>
+          {!empty && forgot.length > 0 ? (
+            <Btn variant="primary" label="再来一轮" onPress={() => startRound(forgot, 'practice')} />
+          ) : null}
+          <Btn label="回到生词本" onPress={onClose} />
         </View>
+        {!empty && forgot.length > 0 ? (
+          <Text style={[styles.sumHint, { color: p.fg3 }]}>再来一轮只练这些词，不改复习计划</Text>
+        ) : null}
       </View>
     )
   }
 
+  if (!item) return <View style={styles.flex} />
+
   const done = total - queue.length
   const tilt = dragX.interpolate({ inputRange: [-150, 150], outputRange: ['-8deg', '8deg'] })
-  const tintColor = dragX.interpolate({
-    inputRange: [-GRADE_THRESHOLD, 0, GRADE_THRESHOLD],
-    outputRange: ['rgba(224,82,82,0.25)', 'rgba(0,0,0,0)', 'rgba(62,207,142,0.25)'],
-    extrapolate: 'clamp'
-  })
+  const yesOpacity = dragX.interpolate({ inputRange: [0, GRADE_THRESHOLD], outputRange: [0, 1], extrapolate: 'clamp' })
+  const noOpacity = dragX.interpolate({ inputRange: [-GRADE_THRESHOLD, 0], outputRange: [1, 0], extrapolate: 'clamp' })
+  // 先藏答案时，只有新词和等级 ≤1 的词显示配图（旧规则）
+  const showVisual = revealed || (item.reviewLevel ?? 0) <= 1
 
   return (
-    <View style={styles.container}>
-      <View style={styles.headerRow}>
-        <Text style={styles.header}>复习</Text>
-        <Text style={styles.progress}>
-          第 {done + 1} / {total} 张
-        </Text>
+    <View style={styles.flex}>
+      {/* 进度 + 常显释义 */}
+      <View style={styles.top}>
+        <View style={[styles.track, { backgroundColor: p.hover2 }]}>
+          <View style={[styles.fill, { backgroundColor: p.accent, width: `${(done / total) * 100}%` }]} />
+        </View>
+        <View style={styles.topRow}>
+          <Text style={[styles.count, { color: p.fg2 }]}>
+            {phase === 'practice' ? '练习 · ' : ''}
+            {done + 1} / {total}
+          </Text>
+          <View style={styles.flex} />
+          <Text style={[styles.switchLabel, { color: p.fg2 }]}>常显释义</Text>
+          <Switch
+            value={alwaysShow}
+            onValueChange={setAlwaysShow}
+            trackColor={{ false: p.hover2, true: p.accent }}
+            thumbColor="#FFFFFF"
+          />
+        </View>
       </View>
-      <Text style={styles.hint}>左滑不认识 · 右滑认识 · 点卡片显示/隐藏释义</Text>
-      <View style={styles.center}>
+
+      <View style={[styles.flex, styles.pad]}>
         <Animated.View
-          style={[styles.card, { transform: [{ translateX: dragX }, { rotate: tilt }] }]}
+          style={[
+            styles.card,
+            { backgroundColor: p.panel, borderColor: p.line, transform: [{ translateX: dragX }, { rotate: tilt }] }
+          ]}
           {...pan.panHandlers}
         >
-          <Animated.View style={[StyleSheet.absoluteFill, styles.tint, { backgroundColor: tintColor }]} />
-          <TouchableOpacity activeOpacity={0.9} onPress={() => setRevealed(!revealed)}>
-            {(revealed || (item.reviewLevel ?? 0) <= 1) ? (
-              <View style={styles.visualWrap}>
-                {visualLoading ? (
-                  <View style={styles.visualLoading}><ActivityIndicator color={colors.accent} /></View>
-                ) : visual?.uri ? (
-                  <Image source={{ uri: visual.uri }} style={styles.visualImage} resizeMode="contain" />
-                ) : visual?.emoji ? (
-                  <Text style={styles.visualEmoji}>{visual.emoji}</Text>
-                ) : (
-                  <View style={styles.visualEmpty}>
-                    <Text style={styles.visualEmptyText}>暂无可靠配图</Text>
-                    <TouchableOpacity onPress={refreshVisual}>
-                      <Text style={styles.visualChange}>重新匹配</Text>
-                    </TouchableOpacity>
-                  </View>
-                )}
-                {visual ? (
+          <ScrollView contentContainerStyle={styles.cardBody} showsVerticalScrollIndicator={false}>
+            <Pressable onPress={() => setFlipped((f) => !f)}>
+              {showVisual ? (
+                <View>
+                  <VisualBox visual={visual} loading={loading} height={150} emojiSize={78} />
                   <View style={styles.visualMeta}>
-                    <TouchableOpacity
-                      disabled={!visual.sourceUrl}
-                      onPress={() => visual.sourceUrl && void Linking.openURL(visual.sourceUrl)}
-                    >
-                      <Text style={styles.visualSource} numberOfLines={1}>
-                        {visual.creator || (visual.source === 'noto'
-                          ? 'Noto Emoji'
-                          : visual.source === 'openverse' ? 'Openverse' : 'Wikimedia Commons')}
-                        {visual.license ? ` · ${visual.license}` : ''}
+                    {visual ? (
+                      <Text
+                        style={[styles.visualSource, { color: p.fg3 }]}
+                        numberOfLines={1}
+                        onPress={visual.sourceUrl ? () => void Linking.openURL(visual.sourceUrl ?? '') : undefined}
+                      >
+                        {visualSourceName(visual)}
                       </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity onPress={refreshVisual} disabled={visualLoading}>
-                      <Text style={styles.visualChange}>换一张</Text>
-                    </TouchableOpacity>
+                    ) : null}
+                    {!loading || visual ? (
+                      <Text style={[styles.visualAction, { color: p.accent }]} onPress={refresh}>
+                        {visual ? '换一张' : '重新匹配'}
+                      </Text>
+                    ) : null}
                   </View>
-                ) : null}
+                </View>
+              ) : null}
+              <View style={styles.wordRow}>
+                <Text style={[styles.word, { color: p.fg }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+                  {item.text}
+                </Text>
+                <Pressable
+                  accessibilityLabel="发音"
+                  hitSlop={8}
+                  onPress={() => Speech.speak(item.text, { language: 'en-US' })}
+                  style={[styles.speak, { backgroundColor: p.hover }]}
+                >
+                  <Volume2 size={18} color={p.fg2} />
+                </Pressable>
               </View>
-            ) : null}
-            <View style={styles.wordRow}>
-              <Text style={styles.word}>{item.text}</Text>
-              <TouchableOpacity onPress={() => Speech.speak(item.text, { language: 'en-US' })} hitSlop={6}>
-                <VolumeIcon size={22} color={colors.subtext} />
-              </TouchableOpacity>
-            </View>
-            {item.phonetic ? <Text style={styles.phonetic}>[{item.phonetic}]</Text> : null}
-            {revealed ? (
-              <>
-                <Text style={styles.translation}>{item.translation}</Text>
-                {item.sentence ? <Text style={styles.sentence}>{item.sentence}</Text> : null}
-              </>
-            ) : (
-              <Text style={styles.revealHint}>点卡片显示释义</Text>
-            )}
-          </TouchableOpacity>
+              {item.phonetic ? <Text style={[styles.phonetic, { color: p.fg2 }]}>[{item.phonetic}]</Text> : null}
+              {revealed ? (
+                <View style={[styles.answer, { borderTopColor: p.line }]}>
+                  <Text style={[styles.translation, { color: p.fg }]}>{item.translation}</Text>
+                  {sentence ? (
+                    <Text style={[styles.sentence, { color: p.fg2 }]}>
+                      {sentence.map((part, i) =>
+                        part.hit ? (
+                          <Text key={i} style={{ color: p.accent, fontWeight: '700' }}>
+                            {part.text}
+                          </Text>
+                        ) : (
+                          <Text key={i}>{part.text}</Text>
+                        )
+                      )}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : (
+                <Text style={[styles.revealHint, { color: p.fg3 }]}>点卡片翻面</Text>
+              )}
+            </Pressable>
+          </ScrollView>
+          {/* 盖章：拖过阈值前逐渐显出 */}
+          <Animated.View
+            pointerEvents="none"
+            style={[styles.stamp, styles.stampYes, { borderColor: p.ok, opacity: yesOpacity }]}
+          >
+            <Text style={[styles.stampText, { color: p.ok }]}>认识</Text>
+          </Animated.View>
+          <Animated.View
+            pointerEvents="none"
+            style={[styles.stamp, styles.stampNo, { borderColor: p.danger, opacity: noOpacity }]}
+          >
+            <Text style={[styles.stampText, { color: p.danger }]}>不认识</Text>
+          </Animated.View>
         </Animated.View>
+        <Text style={[styles.hint, { color: p.fg3 }]}>左滑不认识 · 右滑认识 · 点卡片翻面</Text>
         <View style={styles.actions}>
-          <TouchableOpacity style={[styles.btn, styles.btnNo]} onPress={() => grade(false)}>
-            <Text style={styles.btnText}>不认识</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={[styles.btn, styles.btnYes]} onPress={() => grade(true)}>
-            <Text style={styles.btnText}>认识</Text>
-          </TouchableOpacity>
+          <Pressable
+            onPress={() => grade(false)}
+            style={({ pressed }) => [styles.gradeBtn, { backgroundColor: p.dangerSoft, opacity: pressed ? 0.75 : 1 }]}
+          >
+            <Text style={[styles.gradeText, { color: p.danger }]}>不认识</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => grade(true)}
+            style={({ pressed }) => [styles.gradeBtn, { backgroundColor: p.okSoft, opacity: pressed ? 0.75 : 1 }]}
+          >
+            <Text style={[styles.gradeText, { color: p.ok }]}>认识</Text>
+          </Pressable>
         </View>
       </View>
     </View>
   )
 }
 
-const makeStyles = (c: ThemeColors) =>
-  StyleSheet.create({
-  container: { flex: 1, backgroundColor: c.bg },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingRight: 14
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center' },
+  pad: { paddingHorizontal: 20, paddingBottom: 16 },
+  top: { paddingHorizontal: 20, paddingBottom: 10 },
+  track: { height: 4, borderRadius: 2, overflow: 'hidden' },
+  fill: { height: 4, borderRadius: 2 },
+  topRow: { flexDirection: 'row', alignItems: 'center', marginTop: 8, gap: 6 },
+  count: { fontSize: 13, fontVariant: ['tabular-nums'] },
+  switchLabel: { fontSize: 13 },
+  card: { flex: 1, borderRadius: 24, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  cardBody: { padding: 20, flexGrow: 1 },
+  visualMeta: { minHeight: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, marginTop: 4 },
+  visualSource: { fontSize: 10, maxWidth: 200 },
+  visualAction: { fontSize: 12, paddingVertical: 5, paddingHorizontal: 6 },
+  wordRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 },
+  word: { fontSize: 32, fontWeight: '700', flexShrink: 1 },
+  speak: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  phonetic: { fontSize: 15, marginTop: 4 },
+  answer: { marginTop: 16, paddingTop: 14, borderTopWidth: StyleSheet.hairlineWidth },
+  translation: { fontSize: 18, lineHeight: 27 },
+  sentence: { fontSize: 14, lineHeight: 22, marginTop: 10 },
+  revealHint: { fontSize: 13, marginTop: 28, textAlign: 'center' },
+  stamp: {
+    position: 'absolute',
+    top: 22,
+    borderWidth: 3,
+    borderRadius: 9,
+    paddingHorizontal: 12,
+    paddingVertical: 4
   },
-  header: { color: c.text, fontSize: 18, fontWeight: '600', padding: 14 },
-  progress: { color: c.subtext, fontSize: 13 },
-  hint: { color: c.subtext, fontSize: 12, paddingHorizontal: 14, marginBottom: 8 },
-  center: { flex: 1, justifyContent: 'center', paddingHorizontal: 24 },
-  card: {
-    backgroundColor: c.card,
-    borderRadius: 12,
-    padding: 24,
-    minHeight: 180,
-    overflow: 'hidden'
-  },
-  tint: { borderRadius: 12 },
-  wordRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  word: { color: c.text, fontSize: 26, fontWeight: '600' },
-  phonetic: { color: c.subtext, marginTop: 4 },
-  visualWrap: { marginBottom: 14 },
-  visualLoading: { height: 116, alignItems: 'center', justifyContent: 'center' },
-  visualEmpty: { height: 84, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: c.bg, borderRadius: 8 },
-  visualEmptyText: { color: c.subtext, fontSize: 11 },
-  visualImage: { width: '100%', height: 150, borderRadius: 8, backgroundColor: c.bg },
-  visualEmoji: { height: 130, textAlign: 'center', textAlignVertical: 'center', fontSize: 82, backgroundColor: c.bg, borderRadius: 8 },
-  visualMeta: { minHeight: 28, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 10, marginTop: 4 },
-  visualSource: { color: c.subtext, fontSize: 10, maxWidth: 210 },
-  visualChange: { color: c.accent, fontSize: 11, paddingVertical: 5, paddingHorizontal: 7 },
-  translation: { color: c.text, fontSize: 17, lineHeight: 26, marginTop: 14 },
-  sentence: { color: c.subtext, fontSize: 13, lineHeight: 20, marginTop: 10 },
-  revealHint: { color: c.subtext, fontSize: 13, marginTop: 20, textAlign: 'center' },
-  actions: { flexDirection: 'row', gap: 12, marginTop: 20 },
-  btn: { flex: 1, borderRadius: 8, paddingVertical: 12, alignItems: 'center' },
-  btnNo: { backgroundColor: '#4a2424' },
-  btnYes: { backgroundColor: '#1d4536' },
-  btnText: { color: '#e8e8e8', fontSize: 15 },
-  empty: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  emptyText: { color: c.subtext, fontSize: 14 }
+  stampYes: { left: 20, transform: [{ rotate: '-12deg' }] },
+  stampNo: { right: 20, transform: [{ rotate: '12deg' }] },
+  stampText: { fontSize: 22, fontWeight: '800', letterSpacing: 2 },
+  hint: { fontSize: 12, textAlign: 'center', marginTop: 10 },
+  actions: { flexDirection: 'row', gap: 12, marginTop: 12 },
+  gradeBtn: { flex: 1, height: 50, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
+  gradeText: { fontSize: 16, fontWeight: '600' },
+  sumTitle: { fontSize: 24, fontWeight: '700' },
+  sumSub: { fontSize: 14, marginTop: 10, textAlign: 'center' },
+  sumRow: { flexDirection: 'row', gap: 12, marginTop: 20 },
+  sumBox: { width: 120, borderRadius: 16, paddingVertical: 16, alignItems: 'center' },
+  sumNum: { fontSize: 30, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  sumLabel: { fontSize: 13, marginTop: 2 },
+  sumActions: { flexDirection: 'row', gap: 10, marginTop: 28 },
+  sumHint: { fontSize: 12, marginTop: 12 }
 })

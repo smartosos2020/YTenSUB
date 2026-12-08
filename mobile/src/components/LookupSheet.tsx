@@ -29,13 +29,15 @@ interface Props {
   vocab: VocabItem[]
   onVocabChanged: () => void
   onReplay: () => void
+  /** 次按钮文案：观看页"重听这句"，学习页"跳到视频这一句" */
+  replayLabel?: string
   /** 面板完全收起（下拉、点遮罩、×、返回键）后回调，由外面结算播放状态 */
   onClosed: () => void
   ref?: React.Ref<LookupSheetHandle>
 }
 
 /** 统一的查词底部面板（非 Modal，渲染在观看页根视图内，随观看页隐藏） */
-export function LookupSheet({ session, videoId, videoTitle, vocab, onVocabChanged, onReplay, onClosed, ref }: Props): React.JSX.Element {
+export function LookupSheet({ session, videoId, videoTitle, vocab, onVocabChanged, onReplay, replayLabel = '重听这句', onClosed, ref }: Props): React.JSX.Element {
   const { p } = useTheme()
   const insets = useSafeAreaInsets()
   const sheetRef = useRef<BottomSheet>(null)
@@ -224,7 +226,7 @@ export function LookupSheet({ session, videoId, videoTitle, vocab, onVocabChange
         {session && hasCue ? (
           <View style={[styles.sentenceBox, { borderTopColor: p.line }]}>
             <Text style={[styles.sentence, { color: p.fg2 }]}>
-              {highlightParts(session.sentence, session.word).map((part, i) =>
+              {highlightParts(session.sentence, session.word, (t) => lemmatize(t.toLowerCase()) === lemma).map((part, i) =>
                 part.hit ? (
                   <Text key={i} style={{ color: p.accent, fontWeight: '700' }}>{part.text}</Text>
                 ) : (
@@ -248,7 +250,7 @@ export function LookupSheet({ session, videoId, videoTitle, vocab, onVocabChange
         <View style={styles.secondary}>
           {hasCue ? (
             <TouchableOpacity style={[styles.sec, { borderColor: p.line2 }]} onPress={onReplay}>
-              <Text style={[styles.secText, { color: p.fg }]}>重听这句</Text>
+              <Text style={[styles.secText, { color: p.fg }]}>{replayLabel}</Text>
             </TouchableOpacity>
           ) : null}
           <TouchableOpacity style={[styles.sec, { borderColor: p.line2 }]} onPress={copy}>

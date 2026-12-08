@@ -1,168 +1,198 @@
-import React from 'react'
-import { ActivityIndicator, Alert, FlatList, Image, Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
-import * as Speech from 'expo-speech'
-import { storageErrorMessage, VocabItem, vocabRemove } from '../lib/storage'
-import { ThemeColors, useTheme } from '../lib/theme'
-import { VolumeIcon } from '../components/icons'
-import SyncSheet from '../components/SyncSheet'
-import { MobileVocabVisual, vocabVisualGet } from '../lib/vocabVisual'
+import React, { useMemo, useState } from 'react'
+import { Alert, FlatList, Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import ExternalLink from 'lucide-react-native/icons/external-link'
+import RefreshCw from 'lucide-react-native/icons/refresh-cw'
+import Search from 'lucide-react-native/icons/search'
+import Trash2 from 'lucide-react-native/icons/trash-2'
+import X from 'lucide-react-native/icons/x'
+import { formatClock } from '../../../src/shared/sentence-nav'
+import { MASTERED_LEVEL, storageErrorMessage, VocabItem, vocabRemove } from '../lib/storage'
+import type { MobileVocabVisual } from '../lib/vocabVisual'
+import { useTheme } from '../lib/theme'
+import { ActionItem, ActionSheet } from '../components/ActionSheet'
+import { useVocabVisual, VisualBox, visualSourceName } from '../components/VocabVisual'
 
 interface Props {
   vocab: VocabItem[]
   onVocabChanged: () => void
+  /** 点行：打开与查词同款的单词面板（由学习页渲染） */
+  onOpenWord: (item: VocabItem) => void
 }
 
-function VisualThumb({ item, styles }: { item: VocabItem; styles: ReturnType<typeof makeStyles> }): React.JSX.Element {
-  const [visual, setVisual] = React.useState<MobileVocabVisual | null>(null)
-  const [loading, setLoading] = React.useState(true)
-  // 请求序号：只采用最后一次请求的结果（防止旧请求迟到覆盖新图），卸载后不再 setState
-  const requestRef = React.useRef(0)
-  const mountedRef = React.useRef(true)
-  React.useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-    }
+interface LongPressTarget {
+  item: VocabItem
+  visual: MobileVocabVisual | null
+  refresh: () => void
+}
+
+interface RowProps {
+  item: VocabItem
+  onPress: (item: VocabItem) => void
+  onLongPress: (target: LongPressTarget) => void
+}
+
+/** 一行生词：配图（挂载就取图）、单词、已掌握标记、释义、来源 */
+const VocabRow = React.memo(function VocabRow({ item, onPress, onLongPress }: RowProps): React.JSX.Element {
+  const { p } = useTheme()
+  const { visual, loading, refresh } = useVocabVisual(item)
+  const mastered = (item.reviewLevel ?? 0) >= MASTERED_LEVEL
+  return (
+    <Pressable
+      onPress={() => onPress(item)}
+      onLongPress={() => onLongPress({ item, visual, refresh })}
+      delayLongPress={350}
+      style={({ pressed }) => [styles.row, { backgroundColor: pressed ? p.hover : p.panel, borderColor: p.line }]}
+    >
+      <View style={styles.thumb}>
+        <VisualBox visual={visual} loading={loading} height={64} emojiSize={34} />
+      </View>
+      <View style={styles.flex}>
+        <View style={styles.wordLine}>
+          <Text style={[styles.word, { color: p.fg }]} numberOfLines={1}>
+            {item.text}
+          </Text>
+          {item.phonetic ? (
+            <Text style={[styles.phonetic, { color: p.fg3 }]} numberOfLines={1}>
+              [{item.phonetic}]
+            </Text>
+          ) : null}
+          {mastered ? (
+            <View style={[styles.badge, { backgroundColor: p.okSoft }]}>
+              <Text style={[styles.badgeText, { color: p.ok }]}>已掌握</Text>
+            </View>
+          ) : null}
+        </View>
+        <Text style={[styles.translation, { color: p.fg2 }]} numberOfLines={2}>
+          {item.translation}
+        </Text>
+        {item.videoTitle ? (
+          <Text style={[styles.source, { color: p.fg3 }]} numberOfLines={1}>
+            {item.videoTitle} · {formatClock(item.timestamp)}
+          </Text>
+        ) : null}
+      </View>
+    </Pressable>
+  )
+})
+
+/** 生词本：新收的在前；搜索；点行打开单词面板，长按弹操作面板 */
+export default function VocabScreen({ vocab, onVocabChanged, onOpenWord }: Props): React.JSX.Element {
+  const { p } = useTheme()
+  const [query, setQuery] = useState('')
+  const [target, setTarget] = useState<LongPressTarget | null>(null)
+  const [sheetOpen, setSheetOpen] = useState(false)
+
+  const list = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return vocab
+    return vocab.filter((v) =>
+      [v.text, v.translation, v.sentence, v.videoTitle].some((s) => s?.toLowerCase().includes(q))
+    )
+  }, [vocab, query])
+
+  const openActions = React.useCallback((t: LongPressTarget): void => {
+    setTarget(t)
+    setSheetOpen(true)
   }, [])
 
-  const load = React.useCallback((refresh = false): void => {
-    const req = ++requestRef.current
-    const current = (): boolean => mountedRef.current && requestRef.current === req
-    setLoading(true)
-    void vocabVisualGet(item, refresh)
-      .then((result) => { if (current()) setVisual(result) })
-      .catch(() => { /* 配图失败按无图显示 */ })
-      .finally(() => { if (current()) setLoading(false) })
-  }, [item])
+  const remove = (item: VocabItem): void => {
+    vocabRemove(item.id)
+      .then(onVocabChanged)
+      .catch((e) => Alert.alert('删除失败', storageErrorMessage(e, '删除')))
+  }
 
-  React.useEffect(() => load(false), [load])
-
-  return (
-    <View style={styles.visualWrap}>
-      {loading ? (
-        <View style={styles.visualState}><ActivityIndicator /></View>
-      ) : visual?.uri ? (
-        <Image source={{ uri: visual.uri }} style={styles.visualImage} resizeMode="contain" />
-      ) : visual?.emoji ? (
-        <Text style={styles.visualEmoji}>{visual.emoji}</Text>
-      ) : (
-        <View style={styles.visualState}>
-          <Text style={styles.visualEmptyText}>暂无可靠配图</Text>
-          <TouchableOpacity onPress={() => load(true)}><Text style={styles.visualAction}>重新匹配</Text></TouchableOpacity>
-        </View>
-      )}
-      {visual ? (
-        <View style={styles.visualMeta}>
-          <TouchableOpacity
-            disabled={!visual.sourceUrl}
-            onPress={() => visual.sourceUrl && void Linking.openURL(visual.sourceUrl)}
-          >
-            <Text style={styles.visualSource} numberOfLines={1}>
-              {visual.creator || (visual.source === 'noto' ? 'Noto Emoji' : visual.source === 'openverse' ? 'Openverse' : 'Wikimedia Commons')}
-              {visual.license ? ` · ${visual.license}` : ''}
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => load(true)}><Text style={styles.visualAction}>换一张</Text></TouchableOpacity>
-        </View>
-      ) : null}
-    </View>
-  )
-}
-
-/** 生词本：收藏的词元列表（新→旧），点喇叭发音，长按删除；右上与电脑同步 */
-export default function VocabScreen({ vocab, onVocabChanged }: Props): React.JSX.Element {
-  const { colors } = useTheme()
-  const styles = React.useMemo(() => makeStyles(colors), [colors])
-  const [syncOpen, setSyncOpen] = React.useState(false)
-  const confirmRemove = (item: VocabItem): void => {
-    Alert.alert('删除生词', `确定删除「${item.text}」？`, [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '删除',
-        style: 'destructive',
-        onPress: () => {
-          vocabRemove(item.id)
-            .then(onVocabChanged)
-            .catch((e) => Alert.alert('删除失败', storageErrorMessage(e, '删除')))
-        }
-      }
-    ])
+  const actions: ActionItem[] = []
+  if (target) {
+    const { item, visual, refresh } = target
+    actions.push({ key: 'refresh', label: visual ? '换一张图' : '重新匹配', icon: RefreshCw, onPress: refresh })
+    if (visual?.sourceUrl) {
+      const url = visual.sourceUrl
+      actions.push({ key: 'source', label: '查看图片来源', icon: ExternalLink, onPress: () => void Linking.openURL(url) })
+    }
+    actions.push({
+      key: 'delete',
+      label: '删除',
+      icon: Trash2,
+      danger: true,
+      confirm: `将从生词本删除「${item.text}」`,
+      onPress: () => remove(item)
+    })
   }
 
   return (
-    <View style={styles.container}>
-      <View style={styles.headerRow}>
-        <Text style={styles.header}>生词本（{vocab.length}）</Text>
-        <TouchableOpacity onPress={() => setSyncOpen(true)}>
-          <Text style={styles.syncBtn}>⇄ 同步</Text>
-        </TouchableOpacity>
+    <View style={styles.flex}>
+      <View style={[styles.search, { backgroundColor: p.hover }]}>
+        <Search size={16} color={p.fg3} />
+        <TextInput
+          value={query}
+          onChangeText={setQuery}
+          placeholder="搜索单词、释义或视频"
+          placeholderTextColor={p.fg3}
+          style={[styles.input, { color: p.fg }]}
+          returnKeyType="search"
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+        {query ? (
+          <Pressable accessibilityLabel="清空搜索" hitSlop={8} onPress={() => setQuery('')}>
+            <X size={16} color={p.fg3} />
+          </Pressable>
+        ) : null}
       </View>
       <FlatList
-        data={vocab}
+        data={list}
         keyExtractor={(v) => v.id}
-        renderItem={({ item }) => (
-          <TouchableOpacity
-            style={styles.card}
-            activeOpacity={0.7}
-            onLongPress={() => confirmRemove(item)}
-          >
-            <VisualThumb item={item} styles={styles} />
-            <View style={styles.row}>
-              <Text style={styles.word}>{item.text}</Text>
-              <TouchableOpacity onPress={() => Speech.speak(item.text, { language: 'en-US' })} hitSlop={6}>
-                <VolumeIcon size={18} color={colors.subtext} />
-              </TouchableOpacity>
-            </View>
-            {item.phonetic ? <Text style={styles.phonetic}>[{item.phonetic}]</Text> : null}
-            <Text style={styles.translation}>{item.translation}</Text>
-          </TouchableOpacity>
-        )}
+        contentContainerStyle={styles.listContent}
+        keyboardShouldPersistTaps="handled"
+        renderItem={({ item }) => <VocabRow item={item} onPress={onOpenWord} onLongPress={openActions} />}
         ListEmptyComponent={
           <View style={styles.empty}>
-            <Text style={styles.emptyText}>还没有生词，去看视频点词收藏吧（长按卡片可删除）</Text>
+            <Text style={[styles.emptyText, { color: p.fg2 }]}>
+              {vocab.length === 0 ? '还没有生词，去看视频点词收藏吧（长按生词可删除）' : '没有匹配的生词'}
+            </Text>
           </View>
         }
       />
-      <SyncSheet visible={syncOpen} onClose={() => setSyncOpen(false)} onSynced={onVocabChanged} />
+      <ActionSheet
+        open={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        title={target?.item.text}
+        subtitle={target?.visual ? `图片：${visualSourceName(target.visual)}` : target?.item.translation}
+        items={actions}
+      />
     </View>
   )
 }
 
-const makeStyles = (c: ThemeColors) =>
-  StyleSheet.create({
-  container: { flex: 1, backgroundColor: c.bg },
-  headerRow: {
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  search: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingRight: 14
+    gap: 8,
+    marginHorizontal: 16,
+    marginBottom: 10,
+    paddingHorizontal: 12,
+    height: 40,
+    borderRadius: 999
   },
-  header: {
-    color: c.text,
-    fontSize: 18,
-    fontWeight: '600',
-    padding: 14
+  input: { flex: 1, fontSize: 15, paddingVertical: 0 },
+  listContent: { paddingHorizontal: 16, paddingBottom: 24, gap: 8, flexGrow: 1 },
+  row: {
+    flexDirection: 'row',
+    gap: 12,
+    padding: 10,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth
   },
-  syncBtn: { color: c.accent, fontSize: 14 },
-  card: {
-    backgroundColor: c.card,
-    marginHorizontal: 12,
-    marginBottom: 8,
-    borderRadius: 8,
-    padding: 12
-  },
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  visualWrap: { marginBottom: 10 },
-  visualImage: { width: '100%', height: 130, borderRadius: 7, backgroundColor: c.bg },
-  visualEmoji: { height: 120, textAlign: 'center', textAlignVertical: 'center', fontSize: 74, backgroundColor: c.bg, borderRadius: 7 },
-  visualState: { height: 84, borderRadius: 7, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8 },
-  visualEmptyText: { color: c.subtext, fontSize: 11 },
-  visualMeta: { minHeight: 26, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 3 },
-  visualSource: { color: c.subtext, fontSize: 10, maxWidth: 250 },
-  visualAction: { color: c.accent, fontSize: 11, paddingVertical: 4, paddingHorizontal: 6 },
-  word: { color: c.text, fontSize: 17, fontWeight: '600' },
-  phonetic: { color: c.subtext, fontSize: 12, marginTop: 2 },
-  translation: { color: c.text, fontSize: 14, lineHeight: 20, marginTop: 4 },
-  empty: { padding: 32, alignItems: 'center' },
-  emptyText: { color: c.subtext, fontSize: 14, textAlign: 'center' }
+  thumb: { width: 64 },
+  wordLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  word: { fontSize: 17, fontWeight: '600', flexShrink: 1 },
+  phonetic: { fontSize: 12, flexShrink: 1 },
+  badge: { borderRadius: 999, paddingHorizontal: 7, paddingVertical: 1 },
+  badgeText: { fontSize: 11, fontWeight: '600' },
+  translation: { fontSize: 14, lineHeight: 20, marginTop: 2 },
+  source: { fontSize: 12, marginTop: 4 },
+  empty: { flex: 1, padding: 32, alignItems: 'center', justifyContent: 'center' },
+  emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 21 }
 })

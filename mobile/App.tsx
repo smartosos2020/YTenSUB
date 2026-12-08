@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, BackHandler, ErrorUtils, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
+import { BottomSheetModalProvider } from '@gorhom/bottom-sheet'
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { StatusBar } from 'expo-status-bar'
 import { BgPlayer } from './modules/bg-player'
@@ -32,6 +33,7 @@ import MyScreen from './src/screens/MyScreen'
 import { storageErrorMessage, VocabItem, vocabList } from './src/lib/storage'
 import { primeAuth } from './src/lib/auth'
 import { AppTab, resolveBack } from './src/lib/back'
+import { closeTopSheet } from './src/lib/sheets'
 import { ThemeProvider, useTheme } from './src/lib/theme'
 import TabBar from './src/components/TabBar'
 
@@ -71,9 +73,9 @@ function Main(): React.JSX.Element {
       })
   }, [])
 
-  const openVideo = useCallback((videoId: string): void => {
+  const openVideo = useCallback((videoId: string, startSec?: number): void => {
     openNonce.current += 1
-    setPendingVideo({ videoId, nonce: openNonce.current })
+    setPendingVideo({ videoId, nonce: openNonce.current, ...(startSec !== undefined ? { startSec } : {}) })
     setTab('watch')
   }, [])
   const onVideoHandled = useCallback((): void => setPendingVideo(null), [])
@@ -87,9 +89,11 @@ function Main(): React.JSX.Element {
     void primeAuth()
   }, [])
 
-  // 安卓返回键：关查词面板 → 退出网页全屏 → 网页后退 → 其他标签回观看页 → 交给系统（退到后台）；打开着的 Modal 自己处理
+  // 安卓返回键：关任何打开的底部面板 → 关查词面板 → 退出网页全屏 → 网页后退 → 其他标签回观看页 → 交给系统（退到后台）；
+  // 打开着的全屏子页（RN Modal）自己处理
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (closeTopSheet()) return true
       switch (resolveBack({ tab, webCanGoBack: webCanGoBack.current, webFullscreen: webFullscreen.current, sheetOpen: sheetOpen.current })) {
         case 'close-sheet':
           browseRef.current?.closeSheet()
@@ -138,7 +142,7 @@ function Main(): React.JSX.Element {
       )}
       {tab === 'study' && (
         <View style={{ flex: 1 }}>
-          <StudyScreen vocab={vocab} onVocabChanged={reloadVocab} />
+          <StudyScreen vocab={vocab} onVocabChanged={reloadVocab} onOpenVideo={openVideo} />
         </View>
       )}
       {tab === 'fav' && (
@@ -174,7 +178,9 @@ export default function App(): React.JSX.Element {
     <GestureHandlerRootView style={styles.app}>
       <SafeAreaProvider>
         <ThemeProvider>
-          <Main />
+          <BottomSheetModalProvider>
+            <Main />
+          </BottomSheetModalProvider>
           <ThemedStatusBar />
         </ThemeProvider>
       </SafeAreaProvider>
