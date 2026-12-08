@@ -245,6 +245,7 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
       fill
       title="精选"
       desc="按你的水平和兴趣推荐；打开即进入完整学习功能"
+      descActions={<Pagination page={cur} pageCount={pageCount} onChange={setPage} />}
       actions={
         <>
           {plan === 'free' && (
@@ -299,7 +300,7 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          {/* 筛选第一行：难度 + 主题（存设置，实时生效）；分页在右 */}
+          {/* 筛选：难度 + 主题（存设置，实时生效）；分页在标题说明行右侧，给标签留出一整行 */}
           <div className="flex shrink-0 items-start gap-3">
             <Segmented
               ariaLabel="难度"
@@ -326,7 +327,6 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
                 </FilterChip>
               ))}
             </div>
-            <Pagination page={cur} pageCount={pageCount} onChange={setPage} />
           </div>
 
           {/* 卡片网格（内部滚动，页头和筛选固定） */}

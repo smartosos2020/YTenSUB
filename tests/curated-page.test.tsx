@@ -107,6 +107,24 @@ describe('精选页创作者左栏', () => {
     expect(view.queryByRole('button', { name: '打开 Alpha talk' })).toBeNull()
   })
 
+  it('分页放在标题说明行右侧，不和标签筛选挤一行', async () => {
+    mocks.curatedFeedbackGet.mockResolvedValue(emptyFeedback() as never)
+    mocks.curatedList.mockResolvedValue(
+      Array.from({ length: 30 }, (_, i) => video(`v${i}`, i % 2 ? 'TED' : 'Vox', `Video ${i}`)) as never
+    )
+    const view = render(
+      <TooltipProvider>
+        <MemoryRouter>
+          <CuratedPage isActive />
+        </MemoryRouter>
+      </TooltipProvider>
+    )
+    await act(async () => {})
+    const pager = view.getByRole('navigation', { name: '分页' })
+    expect(view.container.querySelector('header')!.contains(pager)).toBe(true)
+    expect(view.getByRole('group', { name: '兴趣标签' }).parentElement!.contains(pager)).toBe(false)
+  })
+
   it('选中的创作者不匹配搜索词时仍留在左栏高亮，空结果说明原因并可一键看全部创作者', async () => {
     const view = await renderWithVideos()
     await act(async () => { fireEvent.click(view.column().find((b) => b.title === 'TED')!) })

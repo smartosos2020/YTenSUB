@@ -239,6 +239,7 @@ export default function FavoritesPage(): JSX.Element {
       fill
       title={`收藏的视频（${favorites.length}）`}
       desc="按分类或创作者管理，支持难度（CEFR）与内容标签筛选；卡片「⋯」可跟读、编辑分类 / 难度 / 标签"
+      descActions={<Pagination page={cur} pageCount={pageCount} onChange={setPage} />}
       actions={
         <>
           <div className="relative w-56">
@@ -339,7 +340,7 @@ export default function FavoritesPage(): JSX.Element {
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          {/* 筛选：难度 + 标签；分页在右 */}
+          {/* 筛选：难度 + 标签；分页在标题说明行右侧，给标签留出一整行 */}
           <div className="flex shrink-0 items-start gap-3">
             <Segmented ariaLabel="难度筛选" value={levelFilter} onChange={setLevelFilter} options={LEVEL_FILTER_OPTIONS} />
             <div role="group" aria-label="标签筛选" className="flex min-w-0 flex-1 flex-wrap gap-1.5">
@@ -353,7 +354,6 @@ export default function FavoritesPage(): JSX.Element {
                 </FilterChip>
               ))}
             </div>
-            <Pagination page={cur} pageCount={pageCount} onChange={setPage} />
           </div>
 
           <div className="mt-3 min-h-0 flex-1 overflow-y-auto pb-8 [scrollbar-width:thin]">
