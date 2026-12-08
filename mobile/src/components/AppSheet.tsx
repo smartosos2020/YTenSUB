@@ -4,7 +4,7 @@ import { BottomSheetBackdrop, BottomSheetModal, BottomSheetView } from '@gorhom/
 import type { BottomSheetBackdropProps } from '@gorhom/bottom-sheet'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTheme } from '../lib/theme'
-import { registerSheet } from '../lib/sheets'
+import { registerSheet, sheetAction } from '../lib/sheets'
 
 interface Props {
   open: boolean
@@ -23,15 +23,22 @@ export function AppSheet({ open, onClose, title, subtitle, children }: Props): R
   const { p } = useTheme()
   const insets = useSafeAreaInsets()
   const ref = useRef<BottomSheetModal>(null)
+  // 面板当前是否已弹出（present 后置真，完全收起后置假）：只对弹出过的面板调 dismiss
+  const shownRef = useRef(false)
 
   useEffect(() => {
-    if (!open) {
-      ref.current?.dismiss()
-      return
-    }
+    const action = sheetAction(open, shownRef.current)
+    if (action === 'dismiss') ref.current?.dismiss()
+    if (action !== 'present') return
+    shownRef.current = true
     ref.current?.present()
     return registerSheet(() => ref.current?.dismiss())
   }, [open])
+
+  const handleDismiss = useCallback(() => {
+    shownRef.current = false
+    onClose()
+  }, [onClose])
 
   const renderBackdrop = useCallback(
     (props: BottomSheetBackdropProps) => (
@@ -45,7 +52,7 @@ export function AppSheet({ open, onClose, title, subtitle, children }: Props): R
       ref={ref}
       enablePanDownToClose
       enableDynamicSizing
-      onDismiss={onClose}
+      onDismiss={handleDismiss}
       backdropComponent={renderBackdrop}
       backgroundStyle={{ backgroundColor: p.elev, borderRadius: 24 }}
       handleIndicatorStyle={{ backgroundColor: p.line2 }}

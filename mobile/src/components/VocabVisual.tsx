@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native'
+import ImageOff from 'lucide-react-native/icons/image-off'
 import type { VocabItem } from '../lib/storage'
 import { MobileVocabVisual, vocabVisualGet } from '../lib/vocabVisual'
 import { useTheme } from '../lib/theme'
@@ -55,6 +56,9 @@ export function useVocabVisual(item: VocabItem | null, enabled = true): {
   return { visual, loading, refresh: () => load(true) }
 }
 
+/** 低于该高度按缩略图处理：无图时只显示图标 */
+const COMPACT_MAX = 100
+
 /** 配图本体（图片 / emoji / 加载中 / 无图） */
 export function VisualBox({
   visual,
@@ -76,6 +80,11 @@ export function VisualBox({
         <Image source={{ uri: visual.uri }} style={styles.image} resizeMode="contain" />
       ) : visual?.emoji ? (
         <Text style={{ fontSize: emojiSize, lineHeight: emojiSize * 1.2 }}>{visual.emoji}</Text>
+      ) : height < COMPACT_MAX ? (
+        // 列表缩略图放不下一行文字：只放图标，读屏仍读出「暂无可靠配图」
+        <View accessible accessibilityLabel="暂无可靠配图">
+          <ImageOff size={20} color={p.fg3} strokeWidth={1.8} />
+        </View>
       ) : (
         <Text style={[styles.empty, { color: p.fg3 }]}>暂无可靠配图</Text>
       )}
@@ -86,5 +95,5 @@ export function VisualBox({
 const styles = StyleSheet.create({
   box: { borderRadius: 12, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   image: { width: '100%', height: '100%' },
-  empty: { fontSize: 11 }
+  empty: { fontSize: 12, textAlign: 'center', paddingHorizontal: 12 }
 })

@@ -23,3 +23,13 @@ export function closeTopSheet(): boolean {
 export function openSheetCount(): number {
   return stack.length
 }
+
+/**
+ * AppSheet 的 open 变化时对 BottomSheetModal 做什么。
+ * 从未弹出过的面板不能调 dismiss：gorhom 会把它的状态卡在 DISMISSING（没挂载就没有收起回调来复位），
+ * 之后的 present 全部被忽略，面板再也打不开。
+ */
+export function sheetAction(open: boolean, shown: boolean): 'present' | 'dismiss' | 'none' {
+  if (open) return 'present'
+  return shown ? 'dismiss' : 'none'
+}

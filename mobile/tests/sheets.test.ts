@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { closeTopSheet, openSheetCount, registerSheet } from '../src/lib/sheets'
+import { closeTopSheet, openSheetCount, registerSheet, sheetAction } from '../src/lib/sheets'
 
 describe('sheet registry', () => {
   it('closes the most recently opened sheet first', () => {
@@ -26,5 +26,16 @@ describe('sheet registry', () => {
     off()
     off()
     expect(openSheetCount()).toBe(0)
+  })
+})
+
+describe('sheetAction', () => {
+  it('never dismisses a sheet that was not presented (would lock it in DISMISSING)', () => {
+    expect(sheetAction(false, false)).toBe('none')
+  })
+
+  it('presents when opened and dismisses only a shown sheet', () => {
+    expect(sheetAction(true, false)).toBe('present')
+    expect(sheetAction(false, true)).toBe('dismiss')
   })
 })
