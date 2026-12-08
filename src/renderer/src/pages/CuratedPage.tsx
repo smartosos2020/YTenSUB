@@ -4,7 +4,7 @@ import { api } from '../api'
 import { CuratedVideo, rankCurated } from '../../../shared/curated'
 import { CEFR_LEVELS, CefrLevel, FAV_TAG_PRESETS, Favorite } from '../../../shared/types'
 import { AuthSession, Plan, fetchFilterSensitive, fetchProCues } from '../../../shared/auth-api'
-import { effectiveCachedPlan, FREE_DAILY_QUOTA } from '../../../shared/entitlement'
+import { FREE_DAILY_QUOTA, sessionPlan } from '../../../shared/entitlement'
 import { filterSensitiveVideos } from '../../../shared/sensitive'
 import {
   CuratedFeedback,
@@ -76,7 +76,8 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
       }
       const [auth, cached] = await Promise.all([api.authGet(), api.entitlementGet()])
       setSession(auth)
-      setPlan(effectiveCachedPlan(cached, Date.now()))
+      // 付费档必须有会话：令牌解密失败被丢弃、会话丢失时，宽限期内的旧缓存也按 free
+      setPlan(sessionPlan(auth !== null, cached, Date.now()))
       // 本地缓存带用户级字段就先顶上（undefined = 旧缓存没有该字段，不动 fail-closed 默认值）
       if (cached?.filterSensitive !== undefined) setFilterSensitive(cached.filterSensitive)
       if (!auth) {
@@ -85,7 +86,7 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
       }
       const fresh = await syncEntitlementCache(auth.token)
       if (fresh) {
-        setPlan(effectiveCachedPlan(fresh, Date.now()))
+        setPlan(sessionPlan(true, fresh, Date.now()))
         // 用户级生效值（缓存已随 syncEntitlementCache 落库）；缺省按 true
         setFilterSensitive(fresh.filterSensitive ?? true)
       } else {

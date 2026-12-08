@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button, TextInput } from '@mantine/core'
 import { api } from '../api'
 import { AuthSession, Entitlement, Plan, fetchAnnounce, fetchEntitlement, login, logout as revokeSession, redeemCard, requestCode, submitChannel } from '../../../shared/auth-api'
-import { cacheEntitlement, effectiveCachedPlan, isPaidPlan } from '../../../shared/entitlement'
+import { CachedEntitlement, cacheEntitlement, isPaidPlan, sessionPlan } from '../../../shared/entitlement'
 import { pullPrefsToSettings, schedulePrefsPush } from '../lib/account-sync'
 import { CefrLevel } from '../../../shared/types'
 import PageShell from '../components/PageShell'
@@ -28,8 +28,8 @@ export default function ProfilePage(): JSX.Element {
   const [entRefreshing, setEntRefreshing] = useState(false)
   // 账号区操作反馈：ok=true 成功（accent 色），false 失败（红色，直接展示 Error.message）
   const [authMsg, setAuthMsg] = useState<{ ok: boolean; text: string } | null>(null)
-  // 离线宽限档位（本地缓存算出）：在线权益拉不到时用于付费功能闸门
-  const [gracePlan, setGracePlan] = useState<Plan>('free')
+  // 本地权益缓存：在线权益拉不到（离线）时按宽限期算付费功能闸门
+  const [cachedEnt, setCachedEnt] = useState<CachedEntitlement | null>(null)
   // 自定义频道订阅（C1，pro 起）
   const [channelHandle, setChannelHandle] = useState('')
   const [channelSubmitting, setChannelSubmitting] = useState(false)
@@ -57,7 +57,7 @@ export default function ProfilePage(): JSX.Element {
 
   useEffect(() => {
     api.entitlementGet()
-      .then((c) => setGracePlan(effectiveCachedPlan(c, Date.now())))
+      .then((c) => setCachedEnt(c))
       .catch(() => {})
     // 公告：失败静默，就当没有
     fetchAnnounce()
@@ -192,16 +192,16 @@ export default function ProfilePage(): JSX.Element {
     await api.entitlementSet(null)
     setAuth(null)
     setEntitlement(null)
-    setGracePlan('free')
+    setCachedEnt(null)
     setAuthCode('')
     setCardCode('')
     setAuthMsg(null)
     if (token) void revokeSession(token).catch(() => {})
   }
 
-  // 生效档位：在线以服务端拉到的权益为准；拉不到（离线）回落本地缓存宽限
-  const effectivePlan: Plan = entitlement?.plan ?? gracePlan
-  const canSubmitChannel = !!auth && isPaidPlan(effectivePlan)
+  // 生效档位：在线以服务端拉到的权益为准；拉不到（离线）回落本地缓存宽限，且必须有会话
+  const effectivePlan: Plan = entitlement?.plan ?? sessionPlan(auth !== null, cachedEnt, Date.now())
+  const canSubmitChannel = auth !== null && isPaidPlan(effectivePlan)
 
   /** 提交自定义频道（pro 起，服务端强制）：pending=待审核，approved=已在库 */
   const submitChannelHandle = async (): Promise<void> => {

@@ -4,7 +4,7 @@
  */
 import { api } from '../api'
 import { AuthSession, CuratedPrefs, fetchEntitlement, getPrefs, putPrefs } from '../../../shared/auth-api'
-import { CachedEntitlement, cacheEntitlement, effectiveCachedPlan, isPaidPlan } from '../../../shared/entitlement'
+import { CachedEntitlement, cacheEntitlement, isPaidPlan, sessionPlan } from '../../../shared/entitlement'
 import { CefrLevel } from '../../../shared/types'
 
 /** 在线拉权益并写入本地缓存（App 启动 / 进精选页时调用）；失败返回 null（离线静默，靠 graceDays 宽限） */
@@ -52,7 +52,7 @@ export function schedulePrefsPush(curatedLevel: CefrLevel | null, curatedTags: s
         const auth: AuthSession | null = await api.authGet()
         if (!auth) return
         const cached = await api.entitlementGet()
-        if (!isPaidPlan(effectiveCachedPlan(cached, Date.now()))) return
+        if (!isPaidPlan(sessionPlan(true, cached, Date.now()))) return
         const prefs: CuratedPrefs = { curatedLevel, curatedTags, updatedAt: Date.now() }
         await putPrefs(auth.token, prefs)
       } catch {
