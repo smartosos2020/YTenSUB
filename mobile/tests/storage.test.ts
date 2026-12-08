@@ -2,7 +2,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   favList,
+  favRemove,
   favToggle,
+  onFavoritesChanged,
   mergeVocab,
   vocabAdd,
   vocabList,
@@ -142,6 +144,22 @@ describe('storage 异步并发写串行化', () => {
 
     const favs = await favList()
     expect(favs.map((f) => f.videoId).sort()).toEqual(['v1', 'v2'])
+  })
+
+  it('favRemove 只删指定收藏，并通知监听者（观看页星标据此刷新）', async () => {
+    await favToggle({ videoId: 'v1', title: 'One', channel: 'C1' })
+    await favToggle({ videoId: 'v2', title: 'Two', channel: 'C2' })
+    const listener = vi.fn()
+    const off = onFavoritesChanged(listener)
+    await favRemove('v1')
+    expect((await favList()).map((f) => f.videoId)).toEqual(['v2'])
+    expect(listener).toHaveBeenCalledTimes(1)
+    // 不存在的不写、不通知
+    await favRemove('nope')
+    expect(listener).toHaveBeenCalledTimes(1)
+    off()
+    await favToggle({ videoId: 'v3', title: 'Three', channel: 'C3' })
+    expect(listener).toHaveBeenCalledTimes(1)
   })
 
   it('pullFromDesktop 与本地 vocabAdd 交错执行不会覆盖新增生词', async () => {

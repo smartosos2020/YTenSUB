@@ -271,9 +271,23 @@ export async function favList(): Promise<FavoriteItem[]> {
   return serialized(FAV_KEY, readFavs)
 }
 
+/** 收藏变更监听（观看页星标、收藏页列表据此刷新） */
+const favListeners = new Set<() => void>()
+
+export function onFavoritesChanged(listener: () => void): () => void {
+  favListeners.add(listener)
+  return () => {
+    favListeners.delete(listener)
+  }
+}
+
+function emitFavChanged(): void {
+  for (const listener of [...favListeners]) listener()
+}
+
 /** 收藏/取消收藏切换；返回切换后是否已收藏。读取失败时抛错且不写入 */
 export async function favToggle(item: { videoId: string; title: string; channel: string }): Promise<boolean> {
-  return serialized(FAV_KEY, async () => {
+  const result = await serialized(FAV_KEY, async () => {
     const list = await readFavs()
     const exists = list.some((f) => f.videoId === item.videoId)
     const next = exists
@@ -282,6 +296,20 @@ export async function favToggle(item: { videoId: string; title: string; channel:
     await writeDoc(FAV_DOC, next)
     return !exists
   })
+  emitFavChanged()
+  return result
+}
+
+/** 取消收藏（收藏页长按）；不存在时什么都不写。读取失败时抛错且不写入 */
+export async function favRemove(videoId: string): Promise<void> {
+  const removed = await serialized(FAV_KEY, async () => {
+    const list = await readFavs()
+    const next = list.filter((f) => f.videoId !== videoId)
+    if (next.length === list.length) return false
+    await writeDoc(FAV_DOC, next)
+    return true
+  })
+  if (removed) emitFavChanged()
 }
 
 /** 存储错误的用户提示文案 */

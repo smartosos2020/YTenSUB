@@ -1,9 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, FlatList, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { Alert, FlatList, Pressable, RefreshControl, ScrollView, StyleProp, StyleSheet, Text, TextStyle, View, ViewStyle } from 'react-native'
+import Ban from 'lucide-react-native/icons/ban'
+import Check from 'lucide-react-native/icons/check'
+import EyeOff from 'lucide-react-native/icons/eye-off'
 import { CuratedVideo, loadCurated, rankCurated, refreshCurated } from '../lib/curated'
 import { capcachePut } from '../lib/capcache'
 import { favList } from '../lib/storage'
-import { ThemeColors, useTheme } from '../lib/theme'
+import { useTheme } from '../lib/theme'
+import { relativeDate } from '../../../src/shared/card-format'
 import {
   applyEntitlement,
   fetchEntitlement,
@@ -19,8 +23,9 @@ import {
 } from '../lib/auth'
 import { FREE_DAILY_QUOTA, isPaidPlan, loadEntitlementCache, sessionPlan } from '../lib/entitlement'
 import { createPrefsUploader, PrefsUploader } from '../lib/prefs-sync'
-import { LockIcon, RefreshIcon } from '../components/icons'
 import PaywallSheet from '../components/PaywallSheet'
+import { ActionSheet } from '../components/ActionSheet'
+import { InitialAvatar, VideoCard } from '../components/VideoCard'
 import { filterSensitiveVideos } from '../lib/sensitive'
 import {
   CuratedFeedback,
@@ -52,14 +57,16 @@ interface Props {
 
 /** 精选页：按水平/标签/创作者筛选远端内容库，点开去浏览页播放；免费档每天前 3 部，第 4 部起锁定出付费墙 */
 export default function CuratedScreen({ isActive, onOpenVideo, onGoMy }: Props): React.JSX.Element {
-  const { dark, colors } = useTheme()
-  const styles = useMemo(() => makeStyles(colors, dark), [colors, dark])
+  const { p } = useTheme()
   const [videos, setVideos] = useState<CuratedVideo[]>([])
   const [refreshing, setRefreshing] = useState(false)
   const [level, setLevel] = useState<string | null>(null)
   const [tags, setTags] = useState<string[]>([])
   const [creator, setCreator] = useState<string | null>(null)
-  const [page, setPage] = useState(0)
+  // 向下滚动自动加载：先显示一批，到底再加一批
+  const [shown, setShown] = useState(PAGE_SIZE)
+  // 长按卡片的操作面板目标
+  const [menuFor, setMenuFor] = useState<CuratedVideo | null>(null)
   // 已收藏视频 id：排序时沉底（进入精选页时刷新）
   const [seenIds, setSeenIds] = useState<Set<string>>(new Set())
   // 当前档位：默认 free（fail closed），进入精选页时在线求证后按缓存+宽限期重定
@@ -115,7 +122,7 @@ export default function CuratedScreen({ isActive, onOpenVideo, onGoMy }: Props):
   useEffect(() => {
     void loadFeedback().then(setFeedback)
   }, [])
-  useEffect(() => setPage(0), [level, tags, creator])
+  useEffect(() => setShown(PAGE_SIZE), [level, tags, creator])
 
   const refreshList = async (): Promise<void> => {
     if (refreshing) return
@@ -223,9 +230,8 @@ export default function CuratedScreen({ isActive, onOpenVideo, onGoMy }: Props):
     () => rankCurated(visible, { level, tags }, seenIds, new Date().toISOString().slice(0, 10), feedback),
     [visible, level, tags, seenIds, feedback]
   )
-  const pageCount = Math.max(1, Math.ceil(ranked.length / PAGE_SIZE))
-  const cur = Math.min(page, pageCount - 1)
-  const items = ranked.slice(cur * PAGE_SIZE, (cur + 1) * PAGE_SIZE)
+  const items = useMemo(() => ranked.slice(0, shown), [ranked, shown])
+  const watched = useMemo(() => new Set(feedback.watchedVideos), [feedback])
 
   const creators = useMemo(() => [...new Set(videos.map((v) => v.channel).filter(Boolean))], [videos])
   const allTags = useMemo(() => [...new Set(videos.flatMap((v) => v.tags))], [videos])
@@ -257,120 +263,150 @@ export default function CuratedScreen({ isActive, onOpenVideo, onGoMy }: Props):
     })
   }
 
-  /** 长按卡片的反馈菜单：不感兴趣隐藏 / 频道沉底 / 已看完沉底 */
-  const showFeedbackMenu = (v: CuratedVideo): void => {
-    Alert.alert(v.title || v.videoId, undefined, [
-      { text: '不感兴趣这个视频', onPress: () => applyFeedback((fb) => markNotInterestedVideo(fb, v.videoId)) },
-      { text: '不再推荐此频道', onPress: () => applyFeedback((fb) => markNotInterestedChannel(fb, v.channelId)) },
-      { text: '标记已看完', onPress: () => applyFeedback((fb) => markWatched(fb, v.videoId)) },
-      { text: '取消', style: 'cancel' }
-    ])
-  }
+  /** 长按卡片的反馈面板：不感兴趣隐藏 / 频道沉底 / 已看完沉底 */
+  const feedbackItems = menuFor
+    ? [
+        {
+          key: 'video',
+          label: '不感兴趣这个视频',
+          icon: EyeOff,
+          onPress: () => applyFeedback((fb) => markNotInterestedVideo(fb, menuFor.videoId))
+        },
+        {
+          key: 'channel',
+          label: '不再推荐此频道',
+          icon: Ban,
+          onPress: () => applyFeedback((fb) => markNotInterestedChannel(fb, menuFor.channelId))
+        },
+        { key: 'watched', label: '标记已看完', icon: Check, onPress: () => applyFeedback((fb) => markWatched(fb, menuFor.videoId)) }
+      ]
+    : []
+
+  const chip = (on: boolean, filled: boolean): StyleProp<ViewStyle> => [
+    styles.chip,
+    { backgroundColor: on ? (filled ? p.accent : p.accentSoft) : p.hover }
+  ]
+  const chipText = (on: boolean, filled: boolean): StyleProp<TextStyle> => [
+    styles.chipText,
+    { color: on ? (filled ? '#FFFFFF' : p.accent) : p.fg2 },
+    on && styles.chipTextOn
+  ]
+
+  const header = (
+    <View style={styles.filters}>
+      {/* 难度 */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+        <Pressable style={chip(level === null, false)} onPress={() => changeLevel(null)}>
+          <Text style={chipText(level === null, false)}>全部</Text>
+        </Pressable>
+        {LEVELS.map((l) => (
+          <Pressable key={l} style={chip(level === l, false)} onPress={() => changeLevel(l)}>
+            <Text style={chipText(level === l, false)}>{l}</Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+      {/* 主题（多选，选中填强调色） */}
+      {allTags.length > 0 ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+          {allTags.map((t) => (
+            <Pressable key={t} style={chip(tags.includes(t), true)} onPress={() => toggleTag(t)}>
+              <Text style={chipText(tags.includes(t), true)}>{t}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      ) : null}
+      {/* 创作者头像横排，"全部"在前 */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+        <Pressable style={chip(creator === null, false)} onPress={() => setCreator(null)}>
+          <Text style={chipText(creator === null, false)}>全部频道</Text>
+        </Pressable>
+        {creators.map((c) => (
+          <Pressable key={c} style={[chip(creator === c, false), styles.creatorChip]} onPress={() => setCreator(c)}>
+            <InitialAvatar name={c} size={22} />
+            <Text style={chipText(creator === c, false)} numberOfLines={1}>
+              {c.length > 14 ? c.slice(0, 13) + '…' : c}
+            </Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+    </View>
+  )
 
   return (
     <View style={styles.container}>
-      <Text style={styles.header}>精选</Text>
-      {/* 水平筛选 */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.segRow}>
-        <TouchableOpacity style={level === null ? styles.segOn : styles.seg} onPress={() => changeLevel(null)}>
-          <Text style={styles.segText}>不限</Text>
-        </TouchableOpacity>
-        {LEVELS.map((l) => (
-          <TouchableOpacity key={l} style={level === l ? styles.segOn : styles.seg} onPress={() => changeLevel(l)}>
-            <Text style={styles.segText}>{l}</Text>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
-      {/* 标签筛选 */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.segRow}>
-        {allTags.map((t) => (
-          <TouchableOpacity
-            key={t}
-            style={tags.includes(t) ? styles.segOn : styles.seg}
-            onPress={() => toggleTag(t)}
+      <View style={styles.titleRow}>
+        <Text style={[styles.title, { color: p.fg }]}>精选</Text>
+        {!paid ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setPaywallOpen(true)}
+            style={[styles.freePill, { backgroundColor: p.accentSoft }]}
           >
-            <Text style={styles.segText}>{t}</Text>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
-      {/* 创作者筛选 */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.segRow}>
-        <TouchableOpacity style={creator === null ? styles.segOn : styles.seg} onPress={() => setCreator(null)}>
-          <Text style={styles.segText}>全部频道</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.refreshBtn, refreshing && styles.refreshDisabled]}
-          onPress={() => void refreshList()}
-          disabled={refreshing}
-          accessibilityRole="button"
-          accessibilityLabel="刷新精选内容"
-          hitSlop={8}
-        >
-          {refreshing ? <ActivityIndicator size="small" color={colors.accent} /> : <RefreshIcon color={colors.subtext} />}
-        </TouchableOpacity>
-        {creators.map((c) => (
-          <TouchableOpacity key={c} style={creator === c ? styles.segOn : styles.seg} onPress={() => setCreator(c)}>
-            <Text style={styles.segText} numberOfLines={1}>
-              {c.length > 14 ? c.slice(0, 13) + '…' : c}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
+            <Text style={[styles.freeText, { color: p.accent }]}>免费 · 每日 {FREE_DAILY_QUOTA} 部</Text>
+          </Pressable>
+        ) : null}
+      </View>
 
       <FlatList
-        style={{ flex: 1 }}
-        data={items}
-        keyExtractor={(v) => v.videoId}
+        style={styles.flex}
+        data={items.length % 2 ? [...items, null] : items}
+        keyExtractor={(v) => v?.videoId ?? 'spacer'}
         numColumns={2}
         columnWrapperStyle={styles.row}
+        contentContainerStyle={styles.listContent}
+        ListHeaderComponent={header}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void refreshList()}
+            colors={[p.accent]}
+            tintColor={p.accent}
+            progressBackgroundColor={p.elev}
+          />
+        }
+        onEndReached={() => {
+          if (shown < ranked.length) setShown((n) => n + PAGE_SIZE)
+        }}
+        onEndReachedThreshold={0.6}
         ListEmptyComponent={
-          <Text style={styles.empty}>{videos.length === 0 ? '内容库加载中或为空（稍后再试）' : '没有匹配的精选，放宽筛选试试'}</Text>
+          <Text style={[styles.empty, { color: p.fg2 }]}>
+            {videos.length === 0 ? '内容库加载中或为空（下拉刷新试试）' : '没有匹配的精选，放宽筛选试试'}
+          </Text>
         }
         renderItem={({ item, index }) => {
+          // 奇数个时补一个空格位，最后一张卡不被拉成整行宽
+          if (!item) return <View style={styles.cell} />
           // 免费档锁定判定：按 rankCurated 排序后的全局序号，前 FREE_DAILY_QUOTA 部正常，第 4 部起锁定
-          const locked = !paid && cur * PAGE_SIZE + index >= FREE_DAILY_QUOTA
+          const locked = !paid && index >= FREE_DAILY_QUOTA
           return (
-            <TouchableOpacity
-              style={styles.card}
-              activeOpacity={0.8}
-              onPress={() => (locked ? setPaywallOpen(true) : void openVideo(item))}
-              onLongPress={() => (locked ? setPaywallOpen(true) : showFeedbackMenu(item))}
-            >
-              <View>
-                <Image source={{ uri: item.thumbnail }} style={styles.thumb} />
-                {item.level && <Text style={styles.badgeLv}>{item.level}</Text>}
-                <Text style={styles.badgeDur}>{fmtDuration(item.duration)}</Text>
-              </View>
-              <Text style={styles.title} numberOfLines={2}>
-                {item.title}
-              </Text>
-              <Text style={styles.channel} numberOfLines={1}>
-                {item.channel}
-              </Text>
-              {locked && (
-                <View style={styles.lockMask}>
-                  <LockIcon size={22} color="#fff" />
-                  <Text style={styles.lockText}>升级解锁全部精选</Text>
-                </View>
-              )}
-            </TouchableOpacity>
+            <View style={styles.cell}>
+              <VideoCard
+                thumbnail={item.thumbnail}
+                title={item.title}
+                channel={item.channel}
+                level={item.level}
+                duration={item.duration ? fmtDuration(item.duration) : null}
+                meta={relativeDate(item.publishedAt)}
+                watched={watched.has(item.videoId)}
+                locked={locked}
+                onPress={() => (locked ? setPaywallOpen(true) : void openVideo(item))}
+                onLongPress={() => (locked ? setPaywallOpen(true) : setMenuFor(item))}
+              />
+            </View>
           )
         }}
         ListFooterComponent={
-          pageCount > 1 ? (
-            <View style={styles.pager}>
-              <TouchableOpacity disabled={cur === 0} onPress={() => setPage(cur - 1)}>
-                <Text style={cur === 0 ? styles.pagerOff : styles.pagerBtn}>‹ 上一页</Text>
-              </TouchableOpacity>
-              <Text style={styles.pagerInfo}>
-                {cur + 1} / {pageCount}
-              </Text>
-              <TouchableOpacity disabled={cur >= pageCount - 1} onPress={() => setPage(cur + 1)}>
-                <Text style={cur >= pageCount - 1 ? styles.pagerOff : styles.pagerBtn}>下一页 ›</Text>
-              </TouchableOpacity>
-            </View>
+          items.length > 0 && shown >= ranked.length ? (
+            <Text style={[styles.footer, { color: p.fg3 }]}>没有更多了</Text>
           ) : null
         }
+      />
+      <ActionSheet
+        open={menuFor !== null}
+        onClose={() => setMenuFor(null)}
+        title={menuFor ? menuFor.title || menuFor.videoId : undefined}
+        subtitle={menuFor?.channel}
+        items={feedbackItems}
       />
       <PaywallSheet
         visible={paywallOpen}
@@ -384,65 +420,22 @@ export default function CuratedScreen({ isActive, onOpenVideo, onGoMy }: Props):
   )
 }
 
-const makeStyles = (c: ThemeColors, dark: boolean) =>
-  StyleSheet.create({
-  container: { flex: 1, backgroundColor: c.bg },
-  header: { color: c.text, fontSize: 18, fontWeight: '600', padding: 14, paddingBottom: 4 },
-  segRow: { flexGrow: 0, paddingHorizontal: 10, marginBottom: 4 },
-  seg: { backgroundColor: c.card, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, marginHorizontal: 2 },
-  segOn: {
-    backgroundColor: dark ? '#1d4536' : 'rgba(0,122,255,0.15)',
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    marginHorizontal: 2
-  },
-  segText: { color: c.text, fontSize: 12 },
-  refreshBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginHorizontal: 4
-  },
-  refreshDisabled: { opacity: 0.6 },
-  empty: { color: c.subtext, textAlign: 'center', marginTop: 40, fontSize: 13 },
-  row: { paddingHorizontal: 12, gap: 8 },
-  card: {
-    flex: 1,
-    backgroundColor: c.card,
-    marginBottom: 10,
-    borderRadius: 8,
-    overflow: 'hidden'
-  },
-  thumb: { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000' },
-  badgeLv: {
-    position: 'absolute', top: 5, left: 5,
-    backgroundColor: '#3ecf8e', color: '#fff', fontSize: 10,
-    paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4, overflow: 'hidden'
-  },
-  badgeDur: {
-    position: 'absolute', top: 5, right: 5,
-    backgroundColor: '#3ecf8e', color: '#fff', fontSize: 10,
-    paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4, overflow: 'hidden'
-  },
-  title: { color: c.text, fontSize: 12, lineHeight: 17, paddingHorizontal: 8, paddingTop: 6 },
-  channel: { color: c.subtext, fontSize: 11, paddingHorizontal: 8, paddingBottom: 8, paddingTop: 2 },
-  lockMask: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6
-  },
-  lockText: { color: '#fff', fontSize: 12 },
-  pager: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 24, paddingVertical: 14 },
-  pagerBtn: { color: c.accent, fontSize: 14 },
-  pagerOff: { color: c.subtext, fontSize: 14 },
-  pagerInfo: { color: c.subtext, fontSize: 13 }
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  flex: { flex: 1 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 10 },
+  title: { fontSize: 30, fontWeight: '700' },
+  freePill: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
+  freeText: { fontSize: 12, fontWeight: '600' },
+  filters: { gap: 8, paddingBottom: 12 },
+  chipRow: { paddingHorizontal: 16, gap: 6, alignItems: 'center' },
+  chip: { height: 30, borderRadius: 15, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
+  creatorChip: { flexDirection: 'row', gap: 6, paddingLeft: 4 },
+  chipText: { fontSize: 13 },
+  chipTextOn: { fontWeight: '600' },
+  listContent: { paddingBottom: 24, flexGrow: 1 },
+  row: { paddingHorizontal: 16, gap: 10 },
+  cell: { flex: 1, marginBottom: 10 },
+  empty: { textAlign: 'center', marginTop: 40, fontSize: 13 },
+  footer: { textAlign: 'center', fontSize: 12, paddingVertical: 12 }
 })

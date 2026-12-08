@@ -1,9 +1,9 @@
-import { useNavigate } from 'react-router-dom'
-import { Button } from '@mantine/core'
-import { FREE_DAILY_QUOTA } from '../../../shared/entitlement'
-import CloseIcon from './icons/CloseIcon'
-
 import type { JSX } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { Check } from 'lucide-react'
+import { FREE_DAILY_QUOTA } from '../../../shared/entitlement'
+import { Button } from './ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog'
 
 /**
  * 档位对比文案：以后改权益描述/价格只动这里。
@@ -14,42 +14,50 @@ const PAYWALL_PLANS: { name: string; features: string[] }[] = [
   { name: 'pro+', features: ['pro 全部权益', '精选字幕秒出'] }
 ]
 
-/** 付费墙：免费精选额度用尽时弹出；当前只引导去「我的」兑换卡密 */
-export default function PaywallModal({ onClose }: { onClose: () => void }): JSX.Element {
+/** 会员说明弹窗：免费精选额度外的卡片点击时打开；当前只引导去「我的」兑换卡密 */
+export default function PaywallModal({
+  open,
+  onOpenChange
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}): JSX.Element {
   const navigate = useNavigate()
   return (
-    <div className="paywall-overlay" onClick={onClose}>
-      <div className="paywall-card" onClick={(e) => e.stopPropagation()}>
-        <button className="paywall-close" title="关闭" onClick={onClose}>
-          <CloseIcon />
-        </button>
-        <div className="paywall-title">升级解锁全部精选</div>
-        <div className="paywall-desc">
-          免费档每天可看排序前 {FREE_DAILY_QUOTA} 部精选；升级后不限量，并解锁更多权益。
-        </div>
-        <div className="paywall-plans">
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="ui-v2 max-w-[420px]">
+        <DialogHeader>
+          <DialogTitle>升级解锁全部精选</DialogTitle>
+          <DialogDescription>
+            免费档每天可看排序前 {FREE_DAILY_QUOTA} 部精选；升级后不限量，并解锁更多权益。
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid grid-cols-2 gap-2.5">
           {PAYWALL_PLANS.map((p) => (
-            <div key={p.name} className="paywall-plan">
-              <div className="paywall-plan-name">{p.name}</div>
-              <ul>
+            <div key={p.name} className="rounded-md border border-line bg-hover/60 p-3">
+              <div className="mb-2 text-sm font-semibold text-brand">{p.name}</div>
+              <ul className="flex flex-col gap-1.5">
                 {p.features.map((f) => (
-                  <li key={f}>{f}</li>
+                  <li key={f} className="flex items-start gap-1.5 text-xs text-fg-2">
+                    <Check className="mt-px size-3.5 shrink-0 text-ok" />
+                    {f}
+                  </li>
                 ))}
               </ul>
             </div>
           ))}
         </div>
         <Button
-          fullWidth
+          className="w-full"
           onClick={() => {
-            onClose()
-            navigate('/profile')
+            onOpenChange(false)
+            void navigate('/profile')
           }}
         >
           去「我的」兑换卡密
         </Button>
-        <div className="paywall-note">暂支持卡密兑换，在线支付即将上线</div>
-      </div>
-    </div>
+        <p className="text-center text-[11px] text-fg-3">暂支持卡密兑换，在线支付即将上线</p>
+      </DialogContent>
+    </Dialog>
   )
 }

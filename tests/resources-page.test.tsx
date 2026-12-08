@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
-import { MantineProvider } from '@mantine/core'
+import { TooltipProvider } from '../src/renderer/src/components/ui/tooltip'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import type { DownloadTask } from '../src/shared/resources'
 
@@ -32,7 +32,7 @@ afterEach(cleanup)
 
 function Location(): JSX.Element { const location = useLocation(); return <output data-testid="route">{location.pathname}:{location.state?.downloadedVideo?.name}</output> }
 async function mount(): Promise<ReturnType<typeof render>> {
-  const view = render(<MantineProvider><MemoryRouter initialEntries={['/resources']}><ResourcesPage /><Location /></MemoryRouter></MantineProvider>)
+  const view = render(<TooltipProvider><MemoryRouter initialEntries={['/resources']}><ResourcesPage /><Location /></MemoryRouter></TooltipProvider>)
   await act(async () => {})
   return view
 }
@@ -59,7 +59,7 @@ describe('资源页面关键流程', () => {
     mocks.resourceSnapshot.mockResolvedValue({ settings, tasks: [task] })
     mocks.resourceOpenVideo.mockResolvedValue({ name: 'Episode.mp4', path: 'C:\\Downloads\\Episode.mp4' })
     const view = await mount()
-    fireEvent.click(view.getByRole('tab', { name: '已完成 (1)' }))
+    fireEvent.mouseDown(view.getByRole('tab', { name: '已完成 (1)' }))
     await act(async () => { fireEvent.click(view.getByRole('button', { name: '播放' })) })
     expect(mocks.resourceOpenVideo).toHaveBeenCalledWith(hash, 0)
     expect(view.getByTestId('route').textContent).toBe('/local:Episode.mp4')
@@ -72,7 +72,7 @@ describe('资源页面关键流程', () => {
     mocks.resourceSnapshot.mockResolvedValue({ settings, tasks: [task] })
     const view = await mount()
     expect(view.getByRole('tab', { name: '下载中 (0)' })).toBeTruthy()
-    fireEvent.click(view.getByRole('tab', { name: '已完成 (1)' }))
+    fireEvent.mouseDown(view.getByRole('tab', { name: '已完成 (1)' }))
     expect(view.getByText('已完成 · 正在校验本地文件')).toBeTruthy()
     expect(view.getByRole('progressbar', { name: 'Demo 本地校验进度' }).getAttribute('value')).toBe('256')
     expect((view.getByRole('button', { name: '校验后播放' }) as HTMLButtonElement).disabled).toBe(true)
@@ -83,7 +83,7 @@ describe('资源页面关键流程', () => {
     mocks.resourceSnapshot.mockResolvedValue({ settings, tasks: [{ ...task, state: 'paused', previouslyFinished: false }] })
     await act(async () => { fireEvent.click(view.getByRole('button', { name: '刷新' })) })
     expect(view.getByRole('tab', { name: '已完成 (0)' })).toBeTruthy()
-    fireEvent.click(view.getByRole('tab', { name: '下载中 (1)' }))
+    fireEvent.mouseDown(view.getByRole('tab', { name: '下载中 (1)' }))
     expect(view.getByText('已暂停')).toBeTruthy()
     expect(view.getByRole('progressbar', { name: 'Demo 下载进度' })).toBeTruthy()
   })

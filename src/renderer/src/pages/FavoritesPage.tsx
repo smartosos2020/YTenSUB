@@ -1,17 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { toast } from 'sonner'
+import { LayoutGrid, List, Mic, Pencil, Plus, Search, SearchX, Star, Trash2 } from 'lucide-react'
 import { api } from '../api'
 import { CefrLevel, CEFR_LEVELS, FAV_TAG_PRESETS, Favorite, Folder, ShadowingResult, ShadowingScript } from '../../../shared/types'
+import { relativeDate } from '../../../shared/card-format'
+import { cn } from '@renderer/lib/utils'
 import EditFavModal from '../components/EditFavModal'
-import GridIcon from '../components/icons/GridIcon'
-import ListIcon from '../components/icons/ListIcon'
-import TrashIcon from '../components/icons/TrashIcon'
-import UserSpeakIcon from '../components/icons/UserSpeakIcon'
-import SearchIcon from '../components/icons/SearchIcon'
-import EditIcon from '../components/icons/EditIcon'
 import PageShell from '../components/PageShell'
 import Pagination from '../components/Pagination'
-import { fmtDuration, hueOf } from '../lib/format'
+import { CreatorAvatar, VideoCard, VIDEO_GRID } from '../components/library/VideoCard'
+import { FilterChip } from '../components/library/chips'
+import { Button } from '../components/ui/button'
+import { Input } from '../components/ui/input'
+import { IconButton } from '../components/ui/icon-button'
+import { Segmented } from '../components/ui/segmented'
+import { EmptyState } from '../components/ui/empty-state'
+import { ConfirmDialog } from '../components/ui/alert-dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
 import { openVideoInBrowse } from '../lib/open-video'
 
 type ViewMode = 'grid' | 'list'
@@ -41,27 +47,79 @@ const STRATEGY_EXPECT: Record<string, string> = {
   raw: 'raw'
 }
 
+const LEVEL_FILTER_OPTIONS: { value: LevelFilter; label: string }[] = [
+  { value: 'all', label: '全部' },
+  { value: 'none', label: '未评' },
+  ...CEFR_LEVELS.map((l) => ({ value: l, label: l }))
+]
+
+const PAGE_SIZE = 24
+
+/** 左栏一行：选中 accent-soft 底 + 强调色文字，右侧计数 */
+function SideItem({
+  selected,
+  onClick,
+  title,
+  count,
+  children,
+  trailing
+}: {
+  selected: boolean
+  onClick: () => void
+  title?: string
+  count: number
+  children: ReactNode
+  trailing?: ReactNode
+}): JSX.Element {
+  return (
+    <div className="group/item relative">
+      <button
+        type="button"
+        title={title}
+        aria-pressed={selected}
+        onClick={onClick}
+        className={cn(
+          'flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-[13px] outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring/50',
+          selected ? 'bg-brand-soft font-medium text-brand' : 'text-fg-2 hover:bg-hover hover:text-fg',
+          trailing && 'pr-9'
+        )}
+      >
+        <span className="flex min-w-0 flex-1 items-center gap-2 truncate">{children}</span>
+        <span className={cn('shrink-0 text-xs tabular-nums', selected ? 'text-brand/80' : 'text-fg-3', trailing && 'group-hover/item:invisible')}>
+          {count}
+        </span>
+      </button>
+      {trailing && (
+        <div className="absolute top-1/2 right-1 hidden -translate-y-1/2 group-hover/item:block focus-within:block">
+          {trailing}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function FavoritesPage(): JSX.Element {
   const navigate = useNavigate()
   const [folders, setFolders] = useState<Folder[]>([])
   const [favorites, setFavorites] = useState<Favorite[]>([])
+  const [loaded, setLoaded] = useState(false)
   const [selectedFolder, setSelectedFolder] = useState<string | null | undefined>(undefined)
   const [mode, setMode] = useState<ViewMode>('grid')
   const [newFolder, setNewFolder] = useState('')
   // 收藏页内搜索（标题/作者）
   const [search, setSearch] = useState('')
-  // 跟读脚本生成中：卡片按钮置灰；genMsg 为失败提示
+  // 跟读脚本生成中：卡片上显示进度、菜单项置灰
   const [genId, setGenId] = useState<string | null>(null)
-  const [genMsg, setGenMsg] = useState('')
   // 已有脚本与当前生成策略不一致时的确认目标
   const [regenTarget, setRegenTarget] = useState<{
     fav: Favorite
     existing: ShadowingScript
     strategy: string
   } | null>(null)
-  // 移动分类改为编辑弹窗（分类+难度+标签） / 删除两段确认
+  // 编辑弹窗（分类+难度+标签）/ 删除收藏确认 / 删除分类确认
   const [editTarget, setEditTarget] = useState<Favorite | null>(null)
-  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<Favorite | null>(null)
+  const [folderDelTarget, setFolderDelTarget] = useState<Folder | null>(null)
   // 分组轴与筛选
   const [groupAxis, setGroupAxis] = useState<GroupAxis>('folder')
   const [selectedCreator, setSelectedCreator] = useState<string | null | undefined>(undefined)
@@ -71,6 +129,7 @@ export default function FavoritesPage(): JSX.Element {
   const reload = useCallback(async (): Promise<void> => {
     setFolders(await api.folderList())
     setFavorites(await api.favList()) // 全量加载，分类/创作者/筛选都在前端做
+    setLoaded(true)
   }, [])
 
   useEffect(() => {
@@ -127,7 +186,6 @@ export default function FavoritesPage(): JSX.Element {
 
   const removeFavorite = async (videoId: string): Promise<void> => {
     await api.favRemove(videoId)
-    setDeleteConfirmId(null)
     void reload()
   }
 
@@ -141,16 +199,15 @@ export default function FavoritesPage(): JSX.Element {
     try {
       const r = (await api.shadowingGenerate(vid, force)) as ShadowingResult
       if ('script' in r) {
-        navigate(`/shadowing?v=${encodeURIComponent(vid)}`)
+        void navigate(`/shadowing?v=${encodeURIComponent(vid)}`)
       } else {
-        setGenMsg(
+        toast(
           r.error === 'no-llm'
             ? '请先在设置页配置 LLM API'
             : r.error === 'no-captions'
               ? '该视频没有可用字幕，无法生成脚本'
               : `生成失败${'detail' in r && r.detail ? `：${r.detail}` : '，请稍后重试'}`
         )
-        setTimeout(() => setGenMsg(''), 3000)
       }
     } finally {
       setGenId(null)
@@ -174,7 +231,7 @@ export default function FavoritesPage(): JSX.Element {
       setRegenTarget({ fav, existing, strategy })
       return
     }
-    navigate(`/shadowing?v=${encodeURIComponent(vid)}`)
+    void navigate(`/shadowing?v=${encodeURIComponent(vid)}`)
   }
 
   // 分类/创作者计数与头像：收藏变化时一次遍历算好，渲染（含每次搜索按键）只查表
@@ -194,11 +251,6 @@ export default function FavoritesPage(): JSX.Element {
 
   const countOf = (folderId: string | null | undefined): number =>
     folderId === undefined ? favorites.length : (folderCounts.get(folderId ?? null) ?? 0)
-
-  // 创作者分组（虚拟，不落库）：频道去重 + 计数；头像取该频道任一收藏的头像
-  const countOfCreator = (c: string | undefined): number =>
-    c === undefined ? favorites.length : (creatorCounts.get(c) ?? 0)
-  const creatorAvatar = (c: string): string | null => creatorAvatars.get(c) ?? null
 
   // 组合筛选：分组轴（分类/创作者）+ 搜索 + 难度 + 标签（多选"或"）
   const q = search.trim().toLowerCase()
@@ -221,252 +273,183 @@ export default function FavoritesPage(): JSX.Element {
   // 分页：0 基页码；筛选条件变化时自动回第 1 页（不含 favorites：后台估值 reload 不弹回页码）
   const [page, setPage] = useState(0)
   useEffect(() => setPage(0), [selectedFolder, selectedCreator, levelFilter, tagFilter, search, groupAxis])
-  const PAGE_SIZE = 24
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const cur = Math.min(page, pageCount - 1)
   const pageItems = filtered.slice(cur * PAGE_SIZE, cur * PAGE_SIZE + PAGE_SIZE)
 
   return (
     <PageShell
+      v2
       fill
       title={`收藏的视频（${favorites.length}）`}
-      desc="按分类或创作者管理，支持难度（CEFR）与内容标签筛选；卡片编辑按钮可改分类、难度、标签"
-      descActions={
+      desc="按分类或创作者管理，支持难度（CEFR）与内容标签筛选；卡片「⋯」可跟读、编辑分类 / 难度 / 标签"
+      actions={
         <>
-          {/* 搜索 + 视图切换（标题栏右侧） */}
-          <div className="fav-search">
-            <SearchIcon />
-            <input
+          <div className="relative w-56">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-3" />
+            <Input
+              aria-label="搜索收藏视频或作者"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="搜索收藏视频或作者…"
+              className="pl-8"
             />
           </div>
-          <div className="mode-toggle">
-            <button
-              className={mode === 'grid' ? 'icon-btn selected' : 'icon-btn'}
-              title="缩略图"
-              onClick={() => setMode('grid')}
-            >
-              <GridIcon />
-            </button>
-            <button
-              className={mode === 'list' ? 'icon-btn selected' : 'icon-btn'}
-              title="列表"
-              onClick={() => setMode('list')}
-            >
-              <ListIcon />
-            </button>
-          </div>
+          <IconButton label="缩略图" active={mode === 'grid'} onClick={() => setMode('grid')}>
+            <LayoutGrid />
+          </IconButton>
+          <IconButton label="列表" active={mode === 'list'} onClick={() => setMode('list')}>
+            <List />
+          </IconButton>
         </>
       }
     >
-      <div className="fav-body">
-        <aside className="folder-bar">
-          <div className="axis-toggle">
-            <button
-              className={groupAxis === 'folder' ? 'selected' : ''}
-              onClick={() => setGroupAxis('folder')}
-            >
-              分类
-            </button>
-            <button
-              className={groupAxis === 'creator' ? 'selected' : ''}
-              onClick={() => setGroupAxis('creator')}
-            >
-              创作者
-            </button>
-          </div>
-          {groupAxis === 'folder' ? (
-            <>
-              <button
-                className={selectedFolder === undefined ? 'selected' : ''}
-                onClick={() => setSelectedFolder(undefined)}
-              >
-                全部
-                <span className="folder-count">{countOf(undefined)}</span>
-              </button>
-              <button
-                className={selectedFolder === null ? 'selected' : ''}
-                onClick={() => setSelectedFolder(null)}
-              >
-                未分类
-                <span className="folder-count">{countOf(null)}</span>
-              </button>
-              {folders.map((f) => (
-                <div key={f.id} className="folder-row">
-                  <button
-                    className={selectedFolder === f.id ? 'selected' : ''}
+      <div className="flex min-h-0 flex-1 gap-5">
+        {/* 左侧窄栏：分类 / 创作者分组 */}
+        <aside className="flex w-52 shrink-0 flex-col gap-2 overflow-y-auto pb-6 [scrollbar-width:thin]">
+          <Segmented
+            ariaLabel="分组方式"
+            value={groupAxis}
+            onChange={setGroupAxis}
+            options={[
+              { value: 'folder', label: '分类' },
+              { value: 'creator', label: '创作者' }
+            ]}
+          />
+          <nav className="flex flex-col gap-0.5">
+            {groupAxis === 'folder' ? (
+              <>
+                <SideItem selected={selectedFolder === undefined} onClick={() => setSelectedFolder(undefined)} count={countOf(undefined)}>
+                  全部
+                </SideItem>
+                <SideItem selected={selectedFolder === null} onClick={() => setSelectedFolder(null)} count={countOf(null)}>
+                  未分类
+                </SideItem>
+                {folders.map((f) => (
+                  <SideItem
+                    key={f.id}
+                    selected={selectedFolder === f.id}
                     onClick={() => setSelectedFolder(f.id)}
+                    title={f.name}
+                    count={countOf(f.id)}
+                    trailing={
+                      <IconButton label="删除分类" className="size-6" onClick={() => setFolderDelTarget(f)}>
+                        <Trash2 />
+                      </IconButton>
+                    }
                   >
-                    {f.name}
-                    <span className="folder-count">{countOf(f.id)}</span>
-                  </button>
-                  <span
-                    className="folder-del"
-                    title="删除分类"
-                    onClick={() => void removeFolder(f.id)}
-                  >
-                    <TrashIcon />
-                  </span>
-                </div>
-              ))}
-              <div className="folder-new">
-                <input
-                  value={newFolder}
-                  onChange={(e) => setNewFolder(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && void createFolder()}
-                  placeholder="新文件夹名"
-                />
-                <button onClick={() => void createFolder()}>+</button>
-              </div>
-            </>
-          ) : (
-            <>
-              <button
-                className={selectedCreator === undefined ? 'selected' : ''}
-                onClick={() => setSelectedCreator(undefined)}
-              >
-                全部
-                <span className="folder-count">{countOfCreator(undefined)}</span>
-              </button>
-              {creators.map((c) => (
-                <button
-                  key={c}
-                  className={selectedCreator === c ? 'selected creator-item' : 'creator-item'}
-                  title={c}
-                  onClick={() => setSelectedCreator(c)}
+                    <span className="truncate">{f.name}</span>
+                  </SideItem>
+                ))}
+              </>
+            ) : (
+              <>
+                <SideItem
+                  selected={selectedCreator === undefined}
+                  onClick={() => setSelectedCreator(undefined)}
+                  count={favorites.length}
                 >
-                  {creatorAvatar(c) ? (
-                    <img className="creator-avatar" src={creatorAvatar(c)!} alt="" />
-                  ) : (
-                    <span
-                      className="creator-avatar creator-initial"
-                      style={{ background: `hsl(${hueOf(c)} 45% 40%)` }}
-                    >
-                      {c.slice(0, 1).toUpperCase()}
-                    </span>
-                  )}
-                  <span className="creator-name">{c}</span>
-                  <span className="folder-count">{countOfCreator(c)}</span>
-                </button>
-              ))}
-            </>
+                  全部
+                </SideItem>
+                {creators.map((c) => (
+                  <SideItem
+                    key={c}
+                    selected={selectedCreator === c}
+                    onClick={() => setSelectedCreator(c)}
+                    title={c}
+                    count={creatorCounts.get(c) ?? 0}
+                  >
+                    <CreatorAvatar name={c} src={creatorAvatars.get(c)} />
+                    <span className="truncate">{c}</span>
+                  </SideItem>
+                ))}
+              </>
+            )}
+          </nav>
+          {groupAxis === 'folder' && (
+            <div className="mt-1 flex items-center gap-1">
+              <Input
+                aria-label="新分类名"
+                value={newFolder}
+                onChange={(e) => setNewFolder(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && void createFolder()}
+                placeholder="新分类名"
+              />
+              <IconButton label="新建分类" disabled={!newFolder.trim()} onClick={() => void createFolder()}>
+                <Plus />
+              </IconButton>
+            </div>
           )}
         </aside>
 
-        <div className="fav-main fixed-main">
-          {/* 控制条：难度 + 标签筛选 + 分页（搜索/视图已移至标题栏） */}
-          <div className="fav-controls">
-            <span className="seg-tabs mini" role="group" aria-label="难度筛选">
-              {(['all', 'none', ...CEFR_LEVELS] as LevelFilter[]).map((l) => (
-                <button
-                  key={l}
-                  className={levelFilter === l ? 'selected' : ''}
-                  onClick={() => setLevelFilter(l)}
-                >
-                  {l === 'all' ? '全部' : l === 'none' ? '未评' : l}
-                </button>
-              ))}
-            </span>
-            <span className="seg-tabs mini fav-filter-seg" role="group" aria-label="标签筛选">
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* 筛选：难度 + 标签；分页在右 */}
+          <div className="flex shrink-0 items-start gap-3">
+            <Segmented ariaLabel="难度筛选" value={levelFilter} onChange={setLevelFilter} options={LEVEL_FILTER_OPTIONS} />
+            <div role="group" aria-label="标签筛选" className="flex min-w-0 flex-1 flex-wrap gap-1.5">
               {[...FAV_TAG_PRESETS, ...customTagsInUse].map((t) => (
-                <button
+                <FilterChip
                   key={t}
-                  className={tagFilter.includes(t) ? 'selected' : ''}
-                  onClick={() =>
-                    setTagFilter((cur) =>
-                      cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t]
-                    )
-                  }
+                  selected={tagFilter.includes(t)}
+                  onClick={() => setTagFilter((c) => (c.includes(t) ? c.filter((x) => x !== t) : [...c, t]))}
                 >
                   {t}
-                </button>
+                </FilterChip>
               ))}
-            </span>
-            {genMsg && <span className="fav-gen-msg">{genMsg}</span>}
+            </div>
             <Pagination page={cur} pageCount={pageCount} onChange={setPage} />
           </div>
 
-          <div className="list-scroll">
-          {filtered.length === 0 && (
-            <div className="empty-hint">
-              {favorites.length === 0 ? '还没有收藏，去浏览页收藏视频吧' : '没有匹配的收藏'}
-            </div>
-          )}
-          <div className={mode === 'grid' ? 'fav-grid' : 'fav-list'}>
-            {pageItems.map((fav) => (
-              <div key={fav.videoId} className="fav-card">
-                <div className="fav-thumb">
-                  <img src={fav.thumbnail} alt="" onClick={() => open(fav)} />
-                  {fav.level && (
-                    <span
-                      className="thumb-badge thumb-badge-left"
-                      title={fav.levelAuto ? '难度（自动估值）' : '难度（手动定级）'}
-                    >
-                      {fav.level}
-                    </span>
-                  )}
-                  {fmtDuration(fav.duration) && (
-                    <span className="thumb-badge thumb-badge-right">{fmtDuration(fav.duration)}</span>
-                  )}
-                </div>
-                <div className="fav-info">
-                  <div className="fav-title" onClick={() => open(fav)}>
-                    {fav.title || fav.videoId}
-                  </div>
-                  <div className="fav-channel">{fav.channel}</div>
-                  {(fav.tags ?? []).length > 0 && (
-                    <div className="fav-badges">
-                      {(fav.tags ?? []).map((t) => (
-                        <span key={t} className="tag-badge">
-                          {t}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <div className="fav-card-actions">
-                  <button
-                    className="fav-shadow icon-btn"
-                    title={genId === fav.videoId ? '正在生成跟读脚本…' : '跟读练习'}
-                    disabled={genId === fav.videoId}
-                    onClick={() => void openShadowing(fav)}
-                  >
-                    <UserSpeakIcon />
-                  </button>
-                  <span className="fav-card-actions-right">
-                    <button
-                      className="icon-btn"
-                      title="编辑（分类 / 难度 / 标签）"
-                      onClick={() => setEditTarget(fav)}
-                    >
-                      <EditIcon />
-                    </button>
-                    {deleteConfirmId === fav.videoId ? (
-                      <span className="fav-del-confirm">
-                        <button
-                          className="fav-del-yes"
-                          onClick={() => void removeFavorite(fav.videoId)}
-                        >
-                          删除
-                        </button>
-                        <button onClick={() => setDeleteConfirmId(null)}>取消</button>
-                      </span>
-                    ) : (
-                      <button
-                        className="fav-remove icon-btn"
-                        title="移除"
-                        onClick={() => setDeleteConfirmId(fav.videoId)}
-                      >
-                        <TrashIcon />
-                      </button>
-                    )}
-                  </span>
-                </div>
+          <div className="mt-3 min-h-0 flex-1 overflow-y-auto pb-8 [scrollbar-width:thin]">
+            {!loaded ? null : filtered.length === 0 ? (
+              favorites.length === 0 ? (
+                <EmptyState
+                  icon={Star}
+                  title="还没有收藏，去浏览页收藏视频吧"
+                  action={
+                    <Button size="sm" variant="secondary" onClick={() => void navigate('/browse')}>
+                      去观看
+                    </Button>
+                  }
+                />
+              ) : (
+                <EmptyState icon={SearchX} title="没有匹配的收藏" />
+              )
+            ) : (
+              <div className={mode === 'grid' ? VIDEO_GRID : 'flex flex-col gap-2'}>
+                {pageItems.map((fav) => {
+                  const generating = genId === fav.videoId
+                  const added = relativeDate(fav.addedAt)
+                  return (
+                    <VideoCard
+                      key={fav.videoId}
+                      layout={mode}
+                      thumbnail={fav.thumbnail}
+                      title={fav.title || fav.videoId}
+                      channel={fav.channel}
+                      avatar={fav.avatar}
+                      level={fav.level}
+                      levelTip={fav.levelAuto ? '难度（自动估值）' : '难度（手动定级）'}
+                      duration={fav.duration}
+                      meta={added ? `收藏于${added}` : null}
+                      tags={fav.tags}
+                      busy={generating ? '正在生成跟读脚本…' : null}
+                      onOpen={() => open(fav)}
+                      menu={[
+                        {
+                          label: generating ? '正在生成跟读脚本…' : '跟读练习',
+                          icon: Mic,
+                          disabled: generating,
+                          onSelect: () => void openShadowing(fav)
+                        },
+                        { label: '编辑（分类 / 难度 / 标签）', icon: Pencil, onSelect: () => setEditTarget(fav) },
+                        { label: '移除', icon: Trash2, danger: true, onSelect: () => setDeleteTarget(fav) }
+                      ]}
+                    />
+                  )
+                })}
               </div>
-            ))}
-          </div>
+            )}
           </div>
         </div>
       </div>
@@ -480,39 +463,71 @@ export default function FavoritesPage(): JSX.Element {
         />
       )}
 
-      {regenTarget && (
-        <div className="regen-overlay" onClick={() => setRegenTarget(null)}>
-          <div className="regen-card" onClick={(e) => e.stopPropagation()}>
-            <div className="regen-title">该视频已有跟读脚本</div>
-            <div className="regen-desc">
-              脚本由「
-              {GENERATED_BY_LABEL[regenTarget.existing.generatedBy ?? ''] ?? '未知方式（旧版本）'}
-              」生成；当前生成策略为「{STRATEGY_LABEL[regenTarget.strategy]}」。 是否按当前策略重新生成？
-            </div>
-            <div className="regen-actions">
-              <button
-                onClick={() => {
-                  const t = regenTarget
-                  setRegenTarget(null)
-                  navigate(`/shadowing?v=${encodeURIComponent(t.fav.videoId)}`)
-                }}
-              >
-                继续使用旧脚本
-              </button>
-              <button
-                className="regen-yes"
-                onClick={() => {
-                  const t = regenTarget
-                  setRegenTarget(null)
-                  void generateAndGo(t.fav.videoId, true)
-                }}
-              >
-                重新生成
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(o) => !o && setDeleteTarget(null)}
+        title="移除这个收藏？"
+        description={deleteTarget ? `「${deleteTarget.title || deleteTarget.videoId}」将从收藏中移除。` : undefined}
+        confirmLabel="移除"
+        danger
+        onConfirm={() => {
+          const t = deleteTarget
+          setDeleteTarget(null)
+          if (t) void removeFavorite(t.videoId)
+        }}
+      />
+
+      <ConfirmDialog
+        open={folderDelTarget !== null}
+        onOpenChange={(o) => !o && setFolderDelTarget(null)}
+        title={folderDelTarget ? `删除分类「${folderDelTarget.name}」？` : '删除分类？'}
+        description="里面的收藏归入「未分类」"
+        confirmLabel="删除"
+        danger
+        onConfirm={() => {
+          const t = folderDelTarget
+          setFolderDelTarget(null)
+          if (t) void removeFolder(t.id)
+        }}
+      />
+
+      <Dialog open={regenTarget !== null} onOpenChange={(o) => !o && setRegenTarget(null)}>
+        <DialogContent className="ui-v2 max-w-[420px]">
+          <DialogHeader>
+            <DialogTitle>该视频已有跟读脚本</DialogTitle>
+            <DialogDescription>
+              {regenTarget && (
+                <>
+                  脚本由「
+                  {GENERATED_BY_LABEL[regenTarget.existing.generatedBy ?? ''] ?? '未知方式（旧版本）'}
+                  」生成；当前生成策略为「{STRATEGY_LABEL[regenTarget.strategy]}」。是否按当前策略重新生成？
+                </>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                const t = regenTarget
+                setRegenTarget(null)
+                if (t) void navigate(`/shadowing?v=${encodeURIComponent(t.fav.videoId)}`)
+              }}
+            >
+              继续使用旧脚本
+            </Button>
+            <Button
+              onClick={() => {
+                const t = regenTarget
+                setRegenTarget(null)
+                if (t) void generateAndGo(t.fav.videoId, true)
+              }}
+            >
+              重新生成
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </PageShell>
   )
 }

@@ -10,11 +10,7 @@ export function fmtDuration(s?: number): string | null {
 }
 
 /** 无头像兜底：名字首字母 + 按名字哈希的稳定色相 */
-export function hueOf(s: string): number {
-  let h = 0
-  for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) % 360
-  return h
-}
+export { hueOf } from '../../../shared/card-format'
 
 /** 字幕时间偏移：+0.5s / 0.0s / -1.5s */
 export function formatOffset(v: number): string {

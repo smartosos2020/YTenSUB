@@ -1,6 +1,13 @@
-import { useState, type JSX } from 'react'
+import { useState, type JSX, type ReactNode } from 'react'
+import { Plus, X } from 'lucide-react'
 import { api } from '../api'
 import { CEFR_LEVELS, CefrLevel, FAV_TAG_PRESETS, Favorite, Folder } from '../../../shared/types'
+import { Button } from './ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog'
+import { Input } from './ui/input'
+import { IconButton } from './ui/icon-button'
+import { Segmented } from './ui/segmented'
+import { FilterChip } from './library/chips'
 
 interface Props {
   fav: Favorite
@@ -10,6 +17,20 @@ interface Props {
   onSaved: () => void
 }
 
+function Field({ label, children }: { label: string; children: ReactNode }): JSX.Element {
+  return (
+    <section className="flex flex-col gap-2">
+      <h3 className="text-xs font-medium text-fg-3">{label}</h3>
+      {children}
+    </section>
+  )
+}
+
+const LEVEL_OPTIONS = [
+  { value: 'none', label: '未评估' },
+  ...CEFR_LEVELS.map((l) => ({ value: l, label: l }))
+]
+
 /** 编辑收藏：分类 + 难度（CEFR，可重新估算）+ 内容标签（预设/自定义，多选） */
 export default function EditFavModal({ fav, folders, onClose, onSaved }: Props): JSX.Element {
   const [folderId, setFolderId] = useState<string | null>(fav.folderId)
@@ -17,6 +38,8 @@ export default function EditFavModal({ fav, folders, onClose, onSaved }: Props):
   const [tags, setTags] = useState<string[]>(fav.tags ?? [])
   const [newTag, setNewTag] = useState('')
   const [newFolder, setNewFolder] = useState('')
+  // 弹窗里新建的分类：立即创建并选中（取消也不撤销，同旧版）
+  const [createdFolders, setCreatedFolders] = useState<Folder[]>([])
   const [estimating, setEstimating] = useState(false)
   const [estMsg, setEstMsg] = useState('')
 
@@ -60,111 +83,105 @@ export default function EditFavModal({ fav, folders, onClose, onSaved }: Props):
   }
 
   const customTags = tags.filter((t) => !FAV_TAG_PRESETS.includes(t))
+  const allFolders = [...folders, ...createdFolders.filter((c) => !folders.some((f) => f.id === c.id))]
 
   return (
-    <div className="regen-overlay" onClick={onClose}>
-      <div className="regen-card" onClick={(e) => e.stopPropagation()}>
-        <div className="regen-title">编辑收藏</div>
-        <div className="regen-desc" title={fav.title}>
-          {fav.title || fav.videoId}
-        </div>
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="ui-v2 max-w-[480px]">
+        <DialogHeader>
+          <DialogTitle>编辑收藏</DialogTitle>
+          <DialogDescription className="truncate" title={fav.title}>
+            {fav.title || fav.videoId}
+          </DialogDescription>
+        </DialogHeader>
 
-        <div className="field-label">难度（CEFR）</div>
-        <div className="seg-tabs level-seg">
-          <button className={level === '' ? 'selected' : ''} onClick={() => setLevel('')}>
-            未评估
-          </button>
-          {CEFR_LEVELS.map((l) => (
-            <button key={l} className={level === l ? 'selected' : ''} onClick={() => setLevel(l)}>
-              {l}
-            </button>
-          ))}
-        </div>
-        <div className="level-row">
-          {fav.levelAuto && fav.level && (
-            <span className="level-auto-hint">当前为自动估值（{fav.level}）</span>
-          )}
-          <button className="icon-btn" disabled={estimating} onClick={() => void reEstimate()}>
-            {estimating ? '估算中…' : '重新估算'}
-          </button>
-        </div>
-        {estMsg && <div className="level-auto-hint">{estMsg}</div>}
+        <Field label="难度（CEFR）">
+          <Segmented
+            ariaLabel="难度"
+            value={level === '' ? 'none' : level}
+            onChange={(v) => setLevel(v === 'none' ? '' : (v as CefrLevel))}
+            options={LEVEL_OPTIONS}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            {fav.levelAuto && fav.level && (
+              <span className="text-xs text-fg-3">当前为自动估值（{fav.level}）</span>
+            )}
+            <Button size="xs" variant="secondary" disabled={estimating} onClick={() => void reEstimate()}>
+              {estimating ? '估算中…' : '重新估算'}
+            </Button>
+          </div>
+          {estMsg && <p className="text-xs text-fg-2">{estMsg}</p>}
+        </Field>
 
-        <div className="field-label">内容标签</div>
-        <div className="tag-chips">
-          {FAV_TAG_PRESETS.map((t) => (
-            <button
-              key={t}
-              className={tags.includes(t) ? 'tag-chip selected' : 'tag-chip'}
-              onClick={() => toggleTag(t)}
-            >
-              {t}
-            </button>
-          ))}
-          {customTags.map((t) => (
-            <button
-              key={t}
-              className="tag-chip selected"
-              title="点击移除自定义标签"
-              onClick={() => toggleTag(t)}
-            >
-              {t} ×
-            </button>
-          ))}
-          <span className="tag-new">
-            <input
+        <Field label="内容标签">
+          <div className="flex flex-wrap gap-1.5">
+            {FAV_TAG_PRESETS.map((t) => (
+              <FilterChip key={t} selected={tags.includes(t)} onClick={() => toggleTag(t)}>
+                {t}
+              </FilterChip>
+            ))}
+            {customTags.map((t) => (
+              <button
+                key={t}
+                type="button"
+                title="点击移除自定义标签"
+                onClick={() => toggleTag(t)}
+                className="flex h-7 items-center gap-1 rounded-full bg-brand pr-2 pl-3 text-xs font-medium text-white outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                {t}
+                <X className="size-3" />
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Input
               value={newTag}
               onChange={(e) => setNewTag(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && addCustomTag()}
               placeholder="自定义标签…"
+              className="w-48"
             />
-            <button disabled={!newTag.trim()} onClick={addCustomTag}>
-              +
-            </button>
-          </span>
-        </div>
+            <IconButton label="添加标签" disabled={!newTag.trim()} onClick={addCustomTag}>
+              <Plus />
+            </IconButton>
+          </div>
+        </Field>
 
-        <div className="field-label">分类</div>
-        <div className="move-folder-list">
-          <button
-            className={folderId === null ? 'selected' : ''}
-            onClick={() => setFolderId(null)}
-          >
-            未分类
-          </button>
-          {folders.map((f) => (
-            <button
-              key={f.id}
-              className={folderId === f.id ? 'selected' : ''}
-              onClick={() => setFolderId(f.id)}
-            >
-              {f.name}
-            </button>
-          ))}
-        </div>
-        <div className="folder-new">
-          <input
+        <Field label="分类">
+          <div className="flex flex-wrap gap-1.5">
+            <FilterChip selected={folderId === null} onClick={() => setFolderId(null)}>
+              未分类
+            </FilterChip>
+            {allFolders.map((f) => (
+              <FilterChip key={f.id} selected={folderId === f.id} onClick={() => setFolderId(f.id)}>
+                {f.name}
+              </FilterChip>
+            ))}
+          </div>
+          <Input
             value={newFolder}
             onChange={(e) => setNewFolder(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && newFolder.trim()) {
                 void api.folderAdd(newFolder.trim()).then((f) => {
+                  setCreatedFolders((cur) => [...cur, f])
                   setFolderId(f.id)
                   setNewFolder('')
                 })
               }
             }}
-            placeholder="新建分类…"
+            placeholder="新建分类…（回车创建）"
+            className="w-48"
           />
-        </div>
+        </Field>
 
-        <div className="regen-actions">
-          <button onClick={onClose}>取消</button>
-          <button className="regen-yes" onClick={() => void save()}>
-            保存
-          </button>
-        </div>
-      </div>
-    </div>
+        <DialogFooter>
+          <Button variant="secondary" onClick={onClose}>
+            取消
+          </Button>
+          <Button onClick={() => void save()}>保存</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }

@@ -1,75 +1,103 @@
-import React, { useEffect, useMemo, useState } from 'react'
-import { FlatList, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
-import { FavoriteItem, favList, storageErrorMessage } from '../lib/storage'
-import { ThemeColors, useTheme } from '../lib/theme'
+import React, { useCallback, useEffect, useState } from 'react'
+import { Alert, FlatList, StyleSheet, Text, View } from 'react-native'
+import StarOff from 'lucide-react-native/icons/star-off'
+import { FavoriteItem, favList, favRemove, onFavoritesChanged, storageErrorMessage } from '../lib/storage'
+import { useTheme } from '../lib/theme'
+import { relativeDate } from '../../../src/shared/card-format'
+import { ActionSheet } from '../components/ActionSheet'
+import { VideoCard } from '../components/VideoCard'
 
 interface Props {
   /** 点卡片去浏览页播放该视频 */
   onOpenVideo: (videoId: string) => void
 }
 
-/** 收藏页：星标收藏的视频网格（2 列卡片），点开去浏览页播放；tab 切换重新挂载即刷新 */
+/** 收藏页：星标收藏的视频（两列同款卡片，新收藏在前），点开去观看；长按可取消收藏 */
 export default function FavoritesScreen({ onOpenVideo }: Props): React.JSX.Element {
-  const { colors } = useTheme()
-  const styles = useMemo(() => makeStyles(colors), [colors])
+  const { p } = useTheme()
   const [items, setItems] = useState<FavoriteItem[]>([])
   const [error, setError] = useState('')
+  const [menuFor, setMenuFor] = useState<FavoriteItem | null>(null)
 
-  useEffect(() => {
+  const load = useCallback((): void => {
     favList()
-      .then(setItems)
+      .then((list) => {
+        setItems(list)
+        setError('')
+      })
       .catch((e) => setError(storageErrorMessage(e, '读取收藏')))
   }, [])
 
+  useEffect(() => {
+    load()
+    return onFavoritesChanged(load)
+  }, [load])
+
   return (
     <View style={styles.container}>
-      <Text style={styles.header}>收藏</Text>
+      <Text style={[styles.title, { color: p.fg }]}>收藏</Text>
       <FlatList
-        style={{ flex: 1 }}
-        data={items}
-        keyExtractor={(f) => f.videoId}
+        style={styles.flex}
+        data={items.length % 2 ? [...items, null] : items}
+        keyExtractor={(f) => f?.videoId ?? 'spacer'}
         numColumns={2}
         columnWrapperStyle={styles.row}
+        contentContainerStyle={styles.listContent}
         ListEmptyComponent={
-          <Text style={styles.empty}>{error || '还没有收藏，观看视频时点右上角星标'}</Text>
+          <Text style={[styles.empty, { color: error ? p.danger : p.fg2 }]}>
+            {error || '还没有收藏，观看视频时点右上角星标'}
+          </Text>
         }
-        renderItem={({ item }) => (
-          <TouchableOpacity
-            style={styles.card}
-            activeOpacity={0.8}
-            onPress={() => onOpenVideo(item.videoId)}
-          >
-            <Image
-              source={{ uri: `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg` }}
-              style={styles.thumb}
-            />
-            <Text style={styles.title} numberOfLines={2}>
-              {item.title || item.videoId}
-            </Text>
-            <Text style={styles.channel} numberOfLines={1}>
-              {item.channel}
-            </Text>
-          </TouchableOpacity>
-        )}
+        renderItem={({ item }) => {
+          // 奇数个时补一个空格位，最后一张卡不被拉成整行宽
+          if (!item) return <View style={styles.cell} />
+          const added = relativeDate(item.addedAt)
+          return (
+            <View style={styles.cell}>
+              <VideoCard
+                thumbnail={`https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`}
+                title={item.title || item.videoId}
+                channel={item.channel}
+                meta={added ? `收藏于${added}` : null}
+                onPress={() => onOpenVideo(item.videoId)}
+                onLongPress={() => setMenuFor(item)}
+              />
+            </View>
+          )
+        }}
+      />
+      <ActionSheet
+        open={menuFor !== null}
+        onClose={() => setMenuFor(null)}
+        title={menuFor ? menuFor.title || menuFor.videoId : undefined}
+        subtitle={menuFor?.channel}
+        items={
+          menuFor
+            ? [
+                {
+                  key: 'remove',
+                  label: '取消收藏',
+                  icon: StarOff,
+                  danger: true,
+                  confirm: '这个视频将从收藏中移除',
+                  onPress: () => {
+                    favRemove(menuFor.videoId).catch((e) => Alert.alert('取消收藏失败', storageErrorMessage(e, '取消收藏')))
+                  }
+                }
+              ]
+            : []
+        }
       />
     </View>
   )
 }
 
-const makeStyles = (c: ThemeColors) =>
-  StyleSheet.create({
-    container: { flex: 1, backgroundColor: c.bg },
-    header: { color: c.text, fontSize: 18, fontWeight: '600', padding: 14, paddingBottom: 4 },
-    empty: { color: c.subtext, textAlign: 'center', marginTop: 40, fontSize: 13 },
-    row: { paddingHorizontal: 12, gap: 8 },
-    card: {
-      flex: 1,
-      backgroundColor: c.card,
-      marginBottom: 10,
-      borderRadius: 8,
-      overflow: 'hidden'
-    },
-    thumb: { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000' },
-    title: { color: c.text, fontSize: 12, lineHeight: 17, paddingHorizontal: 8, paddingTop: 6 },
-    channel: { color: c.subtext, fontSize: 11, paddingHorizontal: 8, paddingBottom: 8, paddingTop: 2 }
-  })
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  flex: { flex: 1 },
+  title: { fontSize: 30, fontWeight: '700', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 12 },
+  listContent: { paddingBottom: 24, flexGrow: 1 },
+  row: { paddingHorizontal: 16, gap: 10 },
+  cell: { flex: 1, marginBottom: 10 },
+  empty: { textAlign: 'center', marginTop: 40, fontSize: 13, paddingHorizontal: 24, lineHeight: 20 }
+})

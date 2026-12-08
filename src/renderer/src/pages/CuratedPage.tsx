@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { toast } from 'sonner'
+import { Ban, Check, EyeOff, Film, RefreshCw, Rocket, Search, SearchX } from 'lucide-react'
 import { api } from '../api'
 import { CuratedVideo, rankCurated } from '../../../shared/curated'
 import { CEFR_LEVELS, CefrLevel, FAV_TAG_PRESETS, Favorite } from '../../../shared/types'
 import { AuthSession, Plan, fetchFilterSensitive, fetchProCues } from '../../../shared/auth-api'
 import { FREE_DAILY_QUOTA, sessionPlan } from '../../../shared/entitlement'
 import { filterSensitiveVideos } from '../../../shared/sensitive'
+import { relativeDate } from '../../../shared/card-format'
 import {
   CuratedFeedback,
   emptyFeedback,
@@ -14,15 +17,19 @@ import {
   markWatched
 } from '../../../shared/curated-feedback'
 import { schedulePrefsPush, syncEntitlementCache } from '../lib/account-sync'
+import { cn } from '@renderer/lib/utils'
 import PageShell from '../components/PageShell'
 import Pagination from '../components/Pagination'
 import PaywallModal from '../components/PaywallModal'
-import StarOutlineIcon from '../components/icons/StarOutlineIcon'
-import LockIcon from '../components/icons/LockIcon'
-import DotsIcon from '../components/icons/DotsIcon'
-import RocketIcon from '../components/icons/RocketIcon'
-import RefreshIcon from '../components/icons/RefreshIcon'
-import { fmtDuration, hueOf } from '../lib/format'
+import { VideoCard, VIDEO_GRID } from '../components/library/VideoCard'
+import { CreatorChip, FilterChip } from '../components/library/chips'
+import { Input } from '../components/ui/input'
+import { IconButton } from '../components/ui/icon-button'
+import { Segmented } from '../components/ui/segmented'
+import { Skeleton } from '../components/ui/skeleton'
+import { EmptyState } from '../components/ui/empty-state'
+import { Button } from '../components/ui/button'
+import { Tip } from '../components/ui/tip'
 import { openVideoInBrowse } from '../lib/open-video'
 
 /** 精选页：按自评水平 + 兴趣标签从本地内容库推荐视频；免费档每日前 FREE_DAILY_QUOTA 部，付费档不限 */
@@ -30,9 +37,16 @@ interface Props {
   isActive: boolean
 }
 
+const PAGE_SIZE = 24
+const LEVEL_OPTIONS = [
+  { value: 'all', label: '全部' },
+  ...CEFR_LEVELS.map((l) => ({ value: l, label: l }))
+]
+
 export default function CuratedPage({ isActive }: Props): JSX.Element {
   const navigate = useNavigate()
   const [videos, setVideos] = useState<CuratedVideo[]>([])
+  const [loaded, setLoaded] = useState(false)
   const [favs, setFavs] = useState<Favorite[]>([])
   const [level, setLevel] = useState<CefrLevel | null>(null)
   const [tags, setTags] = useState<string[]>([])
@@ -47,13 +61,15 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
   // ② 未登录或在线求证失败 → 公共全局开关 /config/filter-sensitive
   // ③ 都失败 → true（合规优先）
   const [filterSensitive, setFilterSensitive] = useState(true)
-  // 推荐反馈（⑨）：不感兴趣隐藏/频道沉底/已看完沉底；fbMenuFor = 当前打开反馈菜单的 videoId
+  // 推荐反馈（⑨）：不感兴趣隐藏/频道沉底/已看完沉底
   const [feedback, setFeedback] = useState<CuratedFeedback>(emptyFeedback())
-  const [fbMenuFor, setFbMenuFor] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
 
   useEffect(() => {
-    void api.curatedList().then((l) => setVideos(l as CuratedVideo[]))
+    void api
+      .curatedList()
+      .then((l) => setVideos(l as CuratedVideo[]))
+      .finally(() => setLoaded(true))
   }, [])
 
   useEffect(() => {
@@ -102,7 +118,7 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
       const l = await api.curatedRefresh()
       setVideos(l as CuratedVideo[])
     } catch {
-      window.alert('精选刷新失败，请检查网络后重试。当前内容仍保留。')
+      toast('精选刷新失败，请检查网络后重试。当前内容仍保留。')
     } finally {
       setRefreshing(false)
     }
@@ -115,25 +131,23 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
   }, [])
 
   const seenIds = useMemo(() => new Set(favs.map((f) => f.videoId)), [favs])
-  // 创作者筛选（左栏）：null = 全部
+  // 创作者筛选（头像横排）：null = 全部
   const [creatorFilter, setCreatorFilter] = useState<string | null>(null)
-  // 左栏滚动：下滑后右下角浮出"回顶部"小火箭
-  const creatorBarRef = useRef<HTMLElement>(null)
+  // 页头搜索：同时筛卡片（标题 / 创作者）和创作者横排
+  const [query, setQuery] = useState('')
+  const q = query.trim().toLowerCase()
+  // 卡片区滚动：下滑后右下角浮出"回到顶部"小火箭
+  const gridRef = useRef<HTMLDivElement>(null)
   const [showTop, setShowTop] = useState(false)
   const creators = useMemo(
     () => [...new Set(videos.map((v) => v.channel).filter(Boolean))].sort(),
     [videos]
   )
-  // 创作者搜索：按输入过滤左栏列表
-  const [creatorQuery, setCreatorQuery] = useState('')
   const creatorsShown = useMemo(
-    () =>
-      creatorQuery.trim()
-        ? creators.filter((c) => c.toLowerCase().includes(creatorQuery.trim().toLowerCase()))
-        : creators,
-    [creators, creatorQuery]
+    () => (q ? creators.filter((c) => c.toLowerCase().includes(q)) : creators),
+    [creators, q]
   )
-  // 计数与头像预先建表：渲染（含创作者搜索每次按键）只查表，不再按创作者逐个扫全库
+  // 计数与头像预先建表：渲染（含每次搜索按键）只查表，不再按创作者逐个扫全库
   const creatorCounts = useMemo(() => {
     const m = new Map<string, number>()
     for (const v of videos) if (v.channel) m.set(v.channel, (m.get(v.channel) ?? 0) + 1)
@@ -145,18 +159,18 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
     for (const f of favs) if (f.channel && f.avatar && !m.has(f.channel)) m.set(f.channel, f.avatar)
     return m
   }, [favs])
-  const creatorCount = (c: string | null): number =>
-    c === null ? videos.length : (creatorCounts.get(c) ?? 0)
-  const creatorAvatar = (c: string): string | null => creatorAvatars.get(c) ?? null
   // 当天日期做种子：同一天推荐稳定，明天换新；按 24 部一批翻页轮换
   const dateSeed = new Date().toISOString().slice(0, 10)
   // 分页：0 基页码；筛选条件变化时自动回第 1 页
   const [page, setPage] = useState(0)
-  useEffect(() => setPage(0), [level, tags, creatorFilter, videos])
+  useEffect(() => setPage(0), [level, tags, creatorFilter, videos, q])
+  // 翻页后卡片区回到顶部
+  useEffect(() => gridRef.current?.scrollTo({ top: 0 }), [page])
   const ranked = useMemo(() => {
-    // 硬筛选：创作者 + 难度（选中时只出该档）+ 标签（多选"或"），再按推荐排序
+    // 硬筛选：创作者 + 搜索 + 难度（选中时只出该档）+ 标签（多选"或"），再按推荐排序
     const pool = videos.filter((v) => {
       if (creatorFilter && v.channel !== creatorFilter) return false
+      if (q && !v.title.toLowerCase().includes(q) && !v.channel.toLowerCase().includes(q)) return false
       if (level && v.level !== level) return false
       if (tags.length > 0 && !tags.some((t) => v.tags.includes(t))) return false
       return true
@@ -164,11 +178,11 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
     // 敏感话题过滤在排序前套用：免费档"前 N 部"额度作用于过滤后的列表
     // feedback（⑨）：不感兴趣的视频在 rankCurated 内隐藏、其频道与已看完的沉底
     return rankCurated(filterSensitiveVideos(pool, filterSensitive), { level, tags }, seenIds, dateSeed, feedback)
-  }, [videos, creatorFilter, level, tags, filterSensitive, feedback, seenIds, dateSeed])
-  const PAGE_SIZE = 24
+  }, [videos, creatorFilter, q, level, tags, filterSensitive, feedback, seenIds, dateSeed])
   const pageCount = Math.max(1, Math.ceil(ranked.length / PAGE_SIZE))
   const cur = Math.min(page, pageCount - 1)
   const pageItems = ranked.slice(cur * PAGE_SIZE, cur * PAGE_SIZE + PAGE_SIZE)
+  const watched = useMemo(() => new Set(feedback.watchedVideos), [feedback])
 
   // 库里实际存在的标签（预设 + 库里出现的自定义）
   const availableTags = useMemo(
@@ -176,10 +190,9 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
     [videos]
   )
 
-  /** 推荐反馈（⑨）：即时生效——写库 + 更新 state 触发重排，菜单收起 */
+  /** 推荐反馈（⑨）：即时生效——写库 + 更新 state 触发重排 */
   const applyFeedback = (fb: CuratedFeedback): void => {
     setFeedback(fb)
-    setFbMenuFor(null)
     void api.curatedFeedbackSet(fb)
   }
 
@@ -194,6 +207,7 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
       ytCategory: v.ytCategory
     })
     setJustFaved((c) => [...c, v.videoId])
+    toast('已加入收藏')
     void api.favList().then((l) => setFavs(l as Favorite[]))
   }
 
@@ -222,87 +236,59 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
   }
 
   return (
-    <PageShell fill title="精选" desc="按你的水平和兴趣推荐；打开即进入完整学习功能">
-      <div className="fav-body">
-        {/* 左栏：创作者筛选 */}
-        <aside
-          className="folder-bar"
-          ref={creatorBarRef}
-          onScroll={(e) => setShowTop(e.currentTarget.scrollTop > 200)}
-        >
-          <div className="creator-all-row">
-            <button className={creatorFilter === null ? 'selected' : ''} onClick={() => setCreatorFilter(null)}>
-              全部
-              <span className="folder-count">{creatorCount(null)}</span>
-            </button>
+    <PageShell
+      v2
+      fill
+      title="精选"
+      desc="按你的水平和兴趣推荐；打开即进入完整学习功能"
+      actions={
+        <>
+          {plan === 'free' && (
             <button
-              className={`creator-refresh${refreshing ? ' refreshing' : ''}`}
-              title={refreshing ? '正在刷新精选' : '刷新精选'}
-              aria-label="刷新精选"
-              disabled={refreshing}
-              onClick={() => void refreshCurated()}
+              type="button"
+              onClick={() => setPaywallOpen(true)}
+              className="h-7 shrink-0 rounded-full bg-brand-soft px-3 text-xs font-medium text-brand outline-none hover:bg-brand-soft/80 focus-visible:ring-2 focus-visible:ring-ring/50"
             >
-              <RefreshIcon />
-            </button>
-          </div>
-          <input
-            className="creator-search"
-            type="text"
-            placeholder="搜索创作者"
-            value={creatorQuery}
-            onChange={(e) => setCreatorQuery(e.target.value)}
-          />
-          {creatorsShown.map((c) => (
-            <button
-              key={c}
-              className={creatorFilter === c ? 'selected creator-item' : 'creator-item'}
-              title={c}
-              onClick={() => setCreatorFilter(c)}
-            >
-              {creatorAvatars.has(c) ? (
-                <img className="creator-avatar" src={creatorAvatar(c)!} alt="" />
-              ) : (
-                <span className="creator-avatar creator-initial" style={{ background: `hsl(${hueOf(c)} 45% 40%)` }}>
-                  {c.slice(0, 1).toUpperCase()}
-                </span>
-              )}
-              <span className="creator-name">{c}</span>
-              <span className="folder-count">{creatorCount(c)}</span>
-            </button>
-          ))}
-          {showTop && (
-            <button
-              className="rocket-top"
-              title="回到顶部"
-              onClick={() => creatorBarRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
-            >
-              <RocketIcon />
+              免费 · 每日 {FREE_DAILY_QUOTA} 部
             </button>
           )}
-        </aside>
-
-        <div className="fav-main fixed-main">
-          {/* 偏好：水平 + 标签（存设置，实时生效） */}
-          <div className="fav-controls">
-        <span className="seg-tabs mini" role="group" aria-label="我的水平">
-          <button className={level === null ? 'selected' : ''} onClick={() => { setLevel(null); savePrefs(null, tags) }}>
-            不限
-          </button>
-          {CEFR_LEVELS.map((l) => (
-            <button
-              key={l}
-              className={level === l ? 'selected' : ''}
-              onClick={() => { setLevel(l); savePrefs(l, tags) }}
-            >
-              {l}
-            </button>
-          ))}
-        </span>
-        <span className="seg-tabs mini fav-filter-seg" role="group" aria-label="兴趣标签">
+          <div className="relative w-56">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-3" />
+            <Input
+              aria-label="搜索标题或创作者"
+              placeholder="搜索标题或创作者"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              className="pl-8"
+            />
+          </div>
+          <IconButton
+            label={refreshing ? '正在刷新精选' : '刷新精选'}
+            disabled={refreshing}
+            onClick={() => void refreshCurated()}
+          >
+            <RefreshCw className={cn(refreshing && 'animate-spin')} />
+          </IconButton>
+        </>
+      }
+    >
+      {/* 筛选第一行：难度 + 主题（存设置，实时生效）；分页在右 */}
+      <div className="flex shrink-0 items-start gap-3">
+        <Segmented
+          ariaLabel="难度"
+          value={level ?? 'all'}
+          onChange={(v) => {
+            const lv = v === 'all' ? null : (v as CefrLevel)
+            setLevel(lv)
+            savePrefs(lv, tags)
+          }}
+          options={LEVEL_OPTIONS}
+        />
+        <div role="group" aria-label="兴趣标签" className="flex min-w-0 flex-1 flex-wrap gap-1.5">
           {availableTags.map((t) => (
-            <button
+            <FilterChip
               key={t}
-              className={tags.includes(t) ? 'selected' : ''}
+              selected={tags.includes(t)}
               onClick={() => {
                 const next = tags.includes(t) ? tags.filter((x) => x !== t) : [...tags, t]
                 setTags(next)
@@ -310,105 +296,126 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
               }}
             >
               {t}
-            </button>
+            </FilterChip>
           ))}
-        </span>
+        </div>
         <Pagination page={cur} pageCount={pageCount} onChange={setPage} />
       </div>
 
-      {/* 卡片列表（内部滚动，操作栏固定） */}
-      <div className="list-scroll">
-      {videos.length === 0 ? (
-        <div className="empty-hint">
-          内容加载中或为空，稍后再试
-        </div>
-      ) : ranked.length === 0 ? (
-        <div className="empty-hint">当前筛选条件下没有匹配的精选，放宽难度或标签试试</div>
-      ) : (
-        <div className="fav-grid">
-            {pageItems.map((v, i) => {
-            // 免费档：ranked 排序前 FREE_DAILY_QUOTA 部可点，其余整卡锁定（点击弹付费墙）
-            const locked = plan === 'free' && cur * PAGE_SIZE + i >= FREE_DAILY_QUOTA
-            return (
-            <div key={v.videoId} className={locked ? 'fav-card locked' : 'fav-card'}>
-              <div className="fav-thumb">
-                <img
-                  src={v.thumbnail}
-                  alt=""
-                  onClick={() => openVideo(v)}
-                />
-                {v.level && <span className="thumb-badge thumb-badge-left">{v.level}</span>}
-                <span className="thumb-badge thumb-badge-right">{fmtDuration(v.duration)}</span>
-                {/* 推荐反馈入口（⑨）：悬停卡片显现，点开三项小菜单 */}
-                <button
-                  className="fb-menu-btn"
-                  title="推荐反馈"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    setFbMenuFor(fbMenuFor === v.videoId ? null : v.videoId)
-                  }}
-                >
-                  <DotsIcon />
-                </button>
-                {fbMenuFor === v.videoId && (
-                  <>
-                    <div className="fb-menu-backdrop" onClick={() => setFbMenuFor(null)} />
-                    <div className="fb-menu">
-                      <button onClick={() => applyFeedback(markNotInterestedVideo(feedback, v.videoId))}>
-                        不感兴趣这个视频
-                      </button>
-                      <button onClick={() => applyFeedback(markNotInterestedChannel(feedback, v.channelId))}>
-                        不再推荐此频道
-                      </button>
-                      <button onClick={() => applyFeedback(markWatched(feedback, v.videoId))}>
-                        标记已看完
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-              <div className="fav-info">
-                <div
-                  className="fav-title"
-                  onClick={() => openVideo(v)}
-                >
-                  {v.title}
-                </div>
-                <div className="fav-channel">{v.channel}</div>
-                {v.tags.length > 0 && (
-                  <div className="fav-badges">
-                    {v.tags.map((t) => (
-                      <span key={t} className="tag-badge">{t}</span>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <div className="fav-card-actions">
-                <span className="fav-card-actions-right">
-                  {seenIds.has(v.videoId) || justFaved.includes(v.videoId) ? (
-                    <span className="popup-saved">已收藏</span>
-                  ) : (
-                    <button className="icon-btn" title="加入收藏" onClick={() => void fav(v)}>
-                      <StarOutlineIcon />
-                    </button>
-                  )}
-                </span>
-              </div>
-              {locked && (
-                <button className="lock-mask" onClick={() => setPaywallOpen(true)}>
-                  <LockIcon />
-                  <span>升级解锁全部精选</span>
-                </button>
-              )}
+      {/* 筛选第二行：创作者头像横排（"全部"在最前，可横向滚动） */}
+      <div
+        role="group"
+        aria-label="创作者"
+        className="-mx-1 mt-3 flex shrink-0 gap-1.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        onWheel={(e) => {
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY
+        }}
+      >
+        <CreatorChip
+          name={null}
+          count={videos.length}
+          selected={creatorFilter === null}
+          onClick={() => setCreatorFilter(null)}
+        />
+        {creatorsShown.map((c) => (
+          <CreatorChip
+            key={c}
+            name={c}
+            avatar={creatorAvatars.get(c)}
+            count={creatorCounts.get(c) ?? 0}
+            selected={creatorFilter === c}
+            onClick={() => setCreatorFilter(c)}
+          />
+        ))}
+      </div>
+
+      {/* 卡片网格（内部滚动，页头和筛选固定） */}
+      <div className="relative mt-3 flex min-h-0 flex-1 flex-col">
+        <div
+          ref={gridRef}
+          className="min-h-0 flex-1 overflow-y-auto pb-8 [scrollbar-width:thin]"
+          onScroll={(e) => setShowTop(e.currentTarget.scrollTop > 200)}
+        >
+          {!loaded ? (
+            <div className={VIDEO_GRID}>
+              {Array.from({ length: 8 }, (_, i) => (
+                <Skeleton key={i} className="aspect-[4/3.6] rounded-md" />
+              ))}
             </div>
-            )
-          })}
-          </div>
-      )}
-      </div>
+          ) : videos.length === 0 ? (
+            <EmptyState
+              icon={Film}
+              title="精选内容为空，稍后再试"
+              action={
+                <Button size="sm" variant="secondary" disabled={refreshing} onClick={() => void refreshCurated()}>
+                  刷新精选
+                </Button>
+              }
+            />
+          ) : ranked.length === 0 ? (
+            <EmptyState icon={SearchX} title="当前筛选条件下没有匹配的精选，放宽难度或标签试试" />
+          ) : (
+            <div className={VIDEO_GRID}>
+              {pageItems.map((v, i) => {
+                // 免费档：ranked 排序前 FREE_DAILY_QUOTA 部可点，其余整卡锁定（点击弹付费墙）
+                const locked = plan === 'free' && cur * PAGE_SIZE + i >= FREE_DAILY_QUOTA
+                return (
+                  <VideoCard
+                    key={v.videoId}
+                    thumbnail={v.thumbnail}
+                    title={v.title}
+                    channel={v.channel}
+                    avatar={creatorAvatars.get(v.channel)}
+                    level={v.level}
+                    duration={v.duration}
+                    meta={relativeDate(v.publishedAt)}
+                    tags={v.tags}
+                    watched={watched.has(v.videoId)}
+                    locked={locked}
+                    onUnlock={() => setPaywallOpen(true)}
+                    onOpen={() => void openVideo(v)}
+                    star={{
+                      on: seenIds.has(v.videoId) || justFaved.includes(v.videoId),
+                      onAdd: () => void fav(v)
+                    }}
+                    menuLabel="推荐反馈"
+                    menu={[
+                      {
+                        label: '不感兴趣这个视频',
+                        icon: EyeOff,
+                        onSelect: () => applyFeedback(markNotInterestedVideo(feedback, v.videoId))
+                      },
+                      {
+                        label: '不再推荐此频道',
+                        icon: Ban,
+                        onSelect: () => applyFeedback(markNotInterestedChannel(feedback, v.channelId))
+                      },
+                      {
+                        label: '标记已看完',
+                        icon: Check,
+                        onSelect: () => applyFeedback(markWatched(feedback, v.videoId))
+                      }
+                    ]}
+                  />
+                )
+              })}
+            </div>
+          )}
         </div>
+        {showTop && (
+          <Tip label="回到顶部" side="left">
+            <button
+              type="button"
+              aria-label="回到顶部"
+              onClick={() => gridRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
+              className="absolute right-2 bottom-4 z-30 grid size-10 place-items-center rounded-full border border-line-2 bg-elev text-fg-2 shadow-lg outline-none transition-colors duration-150 hover:text-fg focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              <Rocket className="size-4" />
+            </button>
+          </Tip>
+        )}
       </div>
-      {paywallOpen && <PaywallModal onClose={() => setPaywallOpen(false)} />}
+      <PaywallModal open={paywallOpen} onOpenChange={setPaywallOpen} />
     </PageShell>
   )
 }

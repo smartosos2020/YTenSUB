@@ -19,7 +19,7 @@ import { fetchProCues, getSession } from '../lib/auth'
 import { loadAvailableCaptions } from '../../../src/shared/caption-loader'
 import { capcacheGet, capcachePut } from '../lib/capcache'
 import { lemmatize } from '../lib/lemma'
-import { favList, favToggle, storageErrorMessage, VocabItem } from '../lib/storage'
+import { favList, favToggle, onFavoritesChanged, storageErrorMessage, VocabItem } from '../lib/storage'
 import {
   ExtractPayload,
   isGoogleAuthUrl,
@@ -416,7 +416,9 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // 换视频时查一次是否已收藏
+  // 换视频时查一次是否已收藏；收藏页取消收藏后也重新查（观看页常驻，星标不能停在旧状态）
+  const [favVersion, setFavVersion] = useState(0)
+  React.useEffect(() => onFavoritesChanged(() => setFavVersion((n) => n + 1)), [])
   React.useEffect(() => {
     if (!videoId) {
       setIsFav(false)
@@ -433,7 +435,7 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
     return () => {
       alive = false
     }
-  }, [videoId])
+  }, [videoId, favVersion])
 
   /** 悬浮星标：收藏/取消收藏当前视频；存储失败提示用户（不假装成功） */
   const onFavPress = (): void => {
