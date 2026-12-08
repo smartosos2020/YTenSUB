@@ -29,7 +29,7 @@ import {
   watchUrl
 } from '../lib/webview-bridge'
 import { useTheme } from '../lib/theme'
-import { applyWebThemeScript, colorSchemeSpoofScript } from '../lib/web-theme'
+import { applyWebThemeScript, colorSchemeSpoofScript, themeSwitchAction } from '../lib/web-theme'
 import { BgPlayer, onMediaAction } from '../../modules/bg-player'
 
 const HOME = 'https://www.youtube.com'
@@ -169,9 +169,18 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
   const assertWebTheme = useCallback((): void => {
     wvRef.current?.injectJavaScript(applyWebThemeScript(darkRef.current))
   }, [])
-  // 运行中切换模式：不刷新页面，探测 YouTube 实际明暗，不一致时套反色滤镜
+  // 运行中切换模式：不在视频页就整页刷新（原生颜色）；在视频页不刷新，探测明暗，不一致时套反色滤镜
+  const prevDarkRef = useRef(dark)
   React.useEffect(() => {
-    assertWebTheme()
+    const action = themeSwitchAction(prevDarkRef.current, dark, videoIdRef.current !== '')
+    prevDarkRef.current = dark
+    if (action === 'assert') {
+      assertWebTheme()
+      return
+    }
+    // 稍等一拍：让原生先收到按新模式生成的开机注入脚本，再整页刷新
+    const t = setTimeout(() => wvRef.current?.reload(), 50)
+    return () => clearTimeout(t)
   }, [dark, assertWebTheme])
   // YouTube 站内换视频（SPA 导航）后 YouTube 可能重设主题属性，再断言一次
   React.useEffect(() => {

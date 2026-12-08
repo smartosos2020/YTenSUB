@@ -1,6 +1,7 @@
 import { createContext, runInContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
-import { applyWebThemeScript, colorSchemeSpoofScript, WEB_THEME_STYLE_ID } from '../src/lib/web-theme'
+import { VISIBILITY_SPOOF } from '../src/lib/extract'
+import { applyWebThemeScript, colorSchemeSpoofScript, themeSwitchAction, WEB_THEME_STYLE_ID } from '../src/lib/web-theme'
 
 interface FakeStyle { id: string; textContent: string; parentNode: FakeHead | null }
 interface FakeHead { children: FakeStyle[]; appendChild(s: FakeStyle): void; removeChild(s: FakeStyle): void }
@@ -91,5 +92,35 @@ describe('applyWebThemeScript', () => {
     expect(() => c.run(colorSchemeSpoofScript(false))).not.toThrow()
     expect(() => c.run(applyWebThemeScript(true))).not.toThrow()
     expect(c.style()).not.toBeNull()
+  })
+})
+
+describe('themeSwitchAction', () => {
+  it('模式没变（首次挂载或重渲染）：只断言当前主题', () => {
+    expect(themeSwitchAction(true, true, false)).toBe('assert')
+    expect(themeSwitchAction(false, false, true)).toBe('assert')
+  })
+
+  it('不在视频页时切换模式：整页刷新，让 YouTube 按新模式原生渲染', () => {
+    expect(themeSwitchAction(true, false, false)).toBe('reload')
+    expect(themeSwitchAction(false, true, false)).toBe('reload')
+  })
+
+  it('在视频页（播放或暂停）时切换模式：不刷新，先套反色滤镜', () => {
+    expect(themeSwitchAction(true, false, true)).toBe('assert')
+    expect(themeSwitchAction(false, true, true)).toBe('assert')
+  })
+})
+
+describe('开机注入拼接', () => {
+  it('接在以裸 true 结尾的可见性补丁后面也能执行（观看页就是这样拼的）', () => {
+    const ctx: Record<string, unknown> = {
+      document: { addEventListener: () => undefined },
+      matchMedia: () => ({ matches: false })
+    }
+    ctx.window = ctx
+    runInContext(VISIBILITY_SPOOF + '\n' + colorSchemeSpoofScript(true), createContext(ctx))
+    expect(ctx.__ytensubMql).toBe(true)
+    expect((ctx.matchMedia as (q: string) => { matches: boolean })('(prefers-color-scheme: dark)').matches).toBe(true)
   })
 })

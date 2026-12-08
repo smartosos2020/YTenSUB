@@ -5,12 +5,22 @@
  * 所以分两步（与桌面端 useGuestTheme 同一思路）：
  * - 开机注入 colorSchemeSpoofScript：让页面的 matchMedia('(prefers-color-scheme: …)') 报告应用当前模式，
  *   YouTube 整页加载时据此选对原生主题；
- * - 运行中切换模式不刷新页面，applyWebThemeScript 探测 YouTube 实际渲染的明暗，不一致就套反色滤镜，
- *   下次整页加载若原生已对上就摘掉滤镜。
+ * - 运行中切换模式（themeSwitchAction）：不在视频页就整页刷新，YouTube 按新模式原生渲染；
+ *   在视频页（播放或暂停）不刷新，免得打断播放、丢掉进度，由 applyWebThemeScript 探测 YouTube
+ *   实际渲染的明暗，不一致就套反色滤镜，下次整页加载若原生已对上就摘掉滤镜。
  * 不在运行中向页面派发 change 事件：强行让 YouTube 运行中换主题会和它的 themeRefresh 冲突，页面渲染残缺。
  */
 
 export const WEB_THEME_STYLE_ID = 'ytensub-theme-inv'
+
+/**
+ * 应用模式变化时网页怎么跟：
+ * - 'reload'：模式变了且不在视频页 → 整页刷新，颜色由 YouTube 原生渲染（没有反色带来的色偏）；
+ * - 'assert'：模式没变，或正在视频页 → 不刷新，探测明暗，不一致就套反色滤镜。
+ */
+export function themeSwitchAction(prevDark: boolean, dark: boolean, onVideoPage: boolean): 'reload' | 'assert' {
+  return prevDark !== dark && !onVideoPage ? 'reload' : 'assert'
+}
 
 /** 反色滤镜：整页反色 + 媒体二次反色还原；网页全屏时播放器在 top layer，不受 html 滤镜影响，媒体的二次反色要撤掉 */
 const INVERT_CSS =
@@ -20,9 +30,12 @@ const INVERT_CSS =
   ' :-webkit-full-screen video, :-webkit-full-screen img, :-webkit-full-screen canvas' +
   ' { filter: none !important; }'
 
-/** 开机注入（injectedJavaScriptBeforeContentLoaded）：伪装 prefers-color-scheme，同一页面只装一次，之后只更新模式 */
+/**
+ * 开机注入（injectedJavaScriptBeforeContentLoaded）：伪装 prefers-color-scheme，同一页面只装一次，之后只更新模式。
+ * 开头的分号不能删：观看页把它接在以裸 `true` 结尾的 VISIBILITY_SPOOF 后面，没有分号会被解析成 `true(function…)()` 而报错。
+ */
 export function colorSchemeSpoofScript(dark: boolean): string {
-  return `
+  return `;
 (function () {
   try {
     window.__ytensubDark = ${JSON.stringify(dark)};
