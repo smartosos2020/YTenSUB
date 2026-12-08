@@ -56,6 +56,7 @@ describe('CaptionOverlay position', () => {
       <CaptionOverlay {...base} cues={cues} activeIdx={0} position={{ x: 0.25, y: 0.5 }} />
     )
     expect((container.firstChild as HTMLElement).style.left).toBe('25%')
+    expect((container.firstChild as HTMLElement).style.width).toBe('100%')
   })
 })
 

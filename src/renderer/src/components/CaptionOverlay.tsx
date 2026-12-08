@@ -188,7 +188,7 @@ function CaptionOverlay({
           ? 'static'
           : 'pointer-events-none absolute inset-x-0 bottom-[72px] z-20'
       )}
-      style={anchored ? { ...anchored, width: '80%' } : undefined}
+      style={anchored ? { ...anchored, width: '100%' } : undefined}
     >
       {/* 悬停事件挂在 stack 上：英中两行之间移动不会触发 leave/enter 抖动 */}
       <div
