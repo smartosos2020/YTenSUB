@@ -1,3 +1,4 @@
+import { wordTierFromRank } from '../../../src/shared/word-tags'
 import { lemmatize } from './lemma'
 
 export interface TranslateResult {
@@ -43,11 +44,7 @@ export function wordTierTag(word: string): string | null {
   const map = ensureDict()
   const w = word.trim().toLowerCase()
   const hit = map[w] ?? map[lemmatize(w)]
-  const rank = hit?.f
-  if (rank == null) return null
-  if (rank <= 3000) return null
-  if (rank <= 6000) return 'CET6'
-  return '雅思'
+  return wordTierFromRank(hit?.f)
 }
 
 /** Google 免费翻译接口（与桌面端同一端点）；超时覆盖完整请求与正文读取 */
