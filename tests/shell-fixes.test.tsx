@@ -161,7 +161,7 @@ describe('NavRail link classes', () => {
 })
 
 describe('NavRail order', () => {
-  it('top groups follow the old order; 设置, avatar and version button stay at the bottom', () => {
+  it('top groups follow the old order plus 跟读; 设置, avatar and version button stay at the bottom', () => {
     const { getByRole } = render(
       <MemoryRouter initialEntries={['/browse']}>
         <TooltipProvider>
@@ -174,7 +174,7 @@ describe('NavRail order', () => {
     const names = Array.from(nav.querySelectorAll('a, button')).map(
       (el) => el.getAttribute('aria-label') ?? el.textContent?.trim()
     )
-    expect(names).toEqual(['浏览', '精选', '收藏', '资源', '本地', '生词', '复习', '设置', '我的', 'v1.2.3'])
+    expect(names).toEqual(['浏览', '精选', '收藏', '资源', '本地', '生词', '复习', '跟读', '设置', '我的', 'v1.2.3'])
   })
 })
 

@@ -34,6 +34,7 @@ const apiMock = {
   translateZhBatch: vi.fn(async (t: string[]) => t.map(() => null)),
   dictPronounce: vi.fn(async () => null),
   shadowingGet: vi.fn(async () => null),
+  shadowingList: vi.fn(async () => []),
   shadowingGenerate: vi.fn(async () => ({ error: 'no-captions' })),
   llmTest: vi.fn(async () => ({ ok: false, ms: 1 })),
   translateContext: vi.fn(async () => null),

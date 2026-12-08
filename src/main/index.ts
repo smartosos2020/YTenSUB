@@ -984,6 +984,7 @@ function registerIpc(): void {
 
   // 跟读脚本：读取已生成结果
   ipcMain.handle('shadowing:get', (_e, videoId: string) => store.getShadowing(videoId))
+  ipcMain.handle('shadowing:list', () => store.listShadowing())
 
   /**
    * 跟读脚本生成：主进程直接拉字幕（不依赖浏览页），LLM 精选清洗句子，

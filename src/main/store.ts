@@ -15,6 +15,7 @@ import type { AuthSession } from '../shared/auth-api'
 import type { CachedEntitlement } from '../shared/entitlement'
 import { CuratedFeedback, normalizeFeedback } from '../shared/curated-feedback'
 import { VocabTombstone, addTombstone, normalizeTombstones } from '../shared/sync-merge'
+import { bumpDayStats, dayKey } from '../shared/review'
 
 /**
  * 敏感字段落盘编解码（主进程用 Electron safeStorage 的异步 API 实现，测试可注入假实现）。
@@ -383,11 +384,7 @@ export class Store {
     const lv = Math.max(0, Math.min(REVIEW_INTERVALS_MS.length - 1, level))
     item.reviewLevel = lv
     item.reviewDue = Date.now() + REVIEW_INTERVALS_MS[lv]
-    const d = new Date()
-    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-    const s = (this.data.stats[day] ??= { reviewed: 0, known: 0 })
-    s.reviewed++
-    if (lv > 0) s.known++
+    this.data.stats = bumpDayStats(this.data.stats, dayKey(Date.now()), lv)
     this.scheduleSave()
   }
 

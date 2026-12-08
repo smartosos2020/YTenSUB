@@ -37,21 +37,4 @@ export function markReplayed(s: LookupSession): LookupSession {
   return { ...s, replayed: true }
 }
 
-/** 把句子按单词切成片段，命中的标 hit（不区分大小写、按词边界） */
-export function highlightParts(sentence: string, word: string): { text: string; hit: boolean }[] {
-  if (!sentence) return []
-  const w = word.trim()
-  if (!w) return [{ text: sentence, hit: false }]
-  const escaped = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const re = new RegExp(`(?<![A-Za-z0-9'])${escaped}(?![A-Za-z0-9'])`, 'gi')
-  const parts: { text: string; hit: boolean }[] = []
-  let last = 0
-  for (const m of sentence.matchAll(re)) {
-    const i = m.index ?? 0
-    if (i > last) parts.push({ text: sentence.slice(last, i), hit: false })
-    parts.push({ text: m[0], hit: true })
-    last = i + m[0].length
-  }
-  if (last < sentence.length) parts.push({ text: sentence.slice(last), hit: false })
-  return parts
-}
+export { highlightParts } from '../../../src/shared/highlight'

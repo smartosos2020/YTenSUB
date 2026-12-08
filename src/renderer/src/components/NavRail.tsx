@@ -6,6 +6,7 @@ import {
   Download,
   HardDrive,
   Layers,
+  Mic,
   Play,
   Settings,
   Star,
@@ -42,7 +43,8 @@ const GROUPS: { to: string; label: string; icon: ReactNode }[][] = [
   ],
   [
     { to: '/vocabulary', label: '生词', icon: <BookOpen /> },
-    { to: '/review', label: '复习', icon: <Layers /> }
+    { to: '/review', label: '复习', icon: <Layers /> },
+    { to: '/shadowing', label: '跟读', icon: <Mic /> }
   ]
 ]
 

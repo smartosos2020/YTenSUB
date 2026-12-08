@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron'
-import { Favorite, Settings, VocabItem } from '../shared/types'
+import { Favorite, Settings, ShadowingScript, VocabItem } from '../shared/types'
 import type { AuthSession } from '../shared/auth-api'
 import type { CachedEntitlement } from '../shared/entitlement'
 import type { CuratedFeedback } from '../shared/curated-feedback'
@@ -76,6 +76,8 @@ const api = {
     ipcRenderer.invoke('dict:rank', word, lemma),
   dictPronounce: (word: string) => ipcRenderer.invoke('dict:pronounce', word),
   shadowingGet: (videoId: string) => ipcRenderer.invoke('shadowing:get', videoId),
+  /** 所有已生成的跟读脚本（跟读页脚本列表） */
+  shadowingList: (): Promise<ShadowingScript[]> => ipcRenderer.invoke('shadowing:list'),
   shadowingGenerate: (videoId: string, force?: boolean) =>
     ipcRenderer.invoke('shadowing:generate', videoId, force),
   llmTest: () => ipcRenderer.invoke('llm:test'),
