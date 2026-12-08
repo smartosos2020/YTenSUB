@@ -99,7 +99,6 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
   const [videoChannel, setVideoChannel] = useState('')
   // 播放进度只进 ref（250ms 一次的 tick 不触发渲染）；界面只关心当前句下标
   const timeRef = useRef(0)
-  const getTime = useCallback((): number => timeRef.current, [])
   const [cues, setCuesState] = useState<Cue[]>([])
   const cuesRef = useRef<Cue[]>([])
   const [activeIdx, setActiveIdx] = useState(-1)
@@ -539,18 +538,15 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
   )
 
   // 字幕区回调保持稳定引用：字幕行 memo 化后不会因父组件渲染而全部重绘
-  const onCaptionWord = useCallback((word: string, sentence: string): void => {
-    wvRef.current?.injectJavaScript(PAUSE_SCRIPT) // 点词暂停，关弹窗恢复
-    setSel({ word, sentence, time: timeRef.current })
-  }, [])
+  const onCaptionWord = useCallback(
+    (word: string, cueIdx: number): void => {
+      wvRef.current?.injectJavaScript(PAUSE_SCRIPT) // 点词暂停，关弹窗恢复
+      setSel({ word, sentence: cues[cueIdx]?.text ?? '', time: timeRef.current })
+    },
+    [cues]
+  )
   const onCaptionSeek = useCallback((t: number): void => {
     wvRef.current?.injectJavaScript(seekScript(t))
-  }, [])
-  const onInlineOpen = useCallback((): void => {
-    wvRef.current?.injectJavaScript(PAUSE_SCRIPT) // 当前句卡内点词：暂停视频
-  }, [])
-  const onInlineClose = useCallback((): void => {
-    wvRef.current?.injectJavaScript(PLAY_SCRIPT) // 手动关闭内嵌卡：恢复播放
   }, [])
 
   const savedItem = sel
@@ -617,17 +613,12 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
           cues={cues}
           zhLines={zhLines}
           activeIdx={activeIdx}
-          getTime={getTime}
           knownLemmas={knownLemmas}
           onWord={onCaptionWord}
           onSeek={onCaptionSeek}
           showZh={showZh}
           vocab={vocab}
-          onVocabChanged={onVocabChanged}
-          videoId={videoId}
-          videoTitle={videoTitle}
-          onInlineOpen={onInlineOpen}
-          onInlineClose={onInlineClose}
+          bottomInset={0}
         />
       </View>
       <TranslateSheet
