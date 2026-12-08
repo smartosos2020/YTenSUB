@@ -192,7 +192,7 @@ describe('Worker private D1 auth code verification', () => {
     expect([a.status, b.status].sort()).toEqual([200, 401])
 
     // 清除发码限流后重新申请新验证码：旧登录只标记 used=1 不删除行，新验证码可正常登录
-    mem.data.delete('rl:code:once@example.com')
+    d1.sqlite.exec("DELETE FROM rate_limits WHERE key LIKE 'code-60s:%'")
     const res2 = await worker.fetch(
       req('/auth/code', {
         method: 'POST',
@@ -565,5 +565,104 @@ describe('Legacy account and card migration', () => {
     expect((await s.request('/admin/migrate/legacy', { kind: 'wrong' })).status).toBe(400)
     expect((await s.request('/admin/migrate/legacy', { kind: 'users' })).status).toBe(200)
     s.d1.close()
+  })
+})
+
+describe('Worker login rate limits, logout and pipeline token', () => {
+  const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    req(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(body)
+    })
+
+  it('limits code sends per email (60s and daily) in D1, not KV', async () => {
+    const d1 = createSqliteD1()
+    const mem = createMemoryKv()
+    const env = makeEnv(d1, mem, createSpyR2())
+    const email = 'limit@example.com'
+    expect((await worker.fetch(post('/auth/code', { email }), env)).status).toBe(200)
+    expect((await worker.fetch(post('/auth/code', { email }), env)).status).toBe(429)
+    expect([...mem.data.keys()].some((k) => k.startsWith('rl:'))).toBe(false)
+
+    for (let i = 0; i < 9; i++) {
+      d1.sqlite.exec("DELETE FROM rate_limits WHERE key LIKE 'code-60s:%'")
+      expect((await worker.fetch(post('/auth/code', { email }), env)).status).toBe(200)
+    }
+    d1.sqlite.exec("DELETE FROM rate_limits WHERE key LIKE 'code-60s:%'")
+    const capped = await worker.fetch(post('/auth/code', { email }), env)
+    expect(capped.status).toBe(429)
+    expect(((await capped.json()) as { error: string }).error).toContain('today')
+    d1.close()
+  })
+
+  it('caps daily login attempts per email even when each new code resets its attempt counter', async () => {
+    const d1 = createSqliteD1()
+    const env = makeEnv(d1, createMemoryKv(), createSpyR2())
+    const email = 'brute@example.com'
+    const statuses: number[] = []
+    for (let i = 0; i < 31; i++) {
+      statuses.push((await worker.fetch(post('/auth/login', { email, code: '000000' }), env)).status)
+    }
+    expect(statuses.slice(0, 30).filter((s) => s === 429)).toEqual([])
+    expect(statuses[30]).toBe(429)
+    d1.close()
+  })
+
+  it('limits code sends per client IP when Cloudflare provides it', async () => {
+    const d1 = createSqliteD1()
+    const env = makeEnv(d1, createMemoryKv(), createSpyR2())
+    const ip = { 'CF-Connecting-IP': '203.0.113.9' }
+    const statuses: number[] = []
+    for (let i = 0; i < 21; i++) {
+      statuses.push((await worker.fetch(post('/auth/code', { email: `u${i}@example.com` }, ip), env)).status)
+    }
+    expect(statuses.slice(0, 20).every((s) => s === 200)).toBe(true)
+    expect(statuses[20]).toBe(429)
+    d1.close()
+  })
+
+  it('logout revokes the session token immediately', async () => {
+    const d1 = createSqliteD1()
+    const mem = createMemoryKv()
+    seedSession(mem, 'tok-1', 'out@example.com')
+    seedUser(d1, 'out@example.com')
+    const env = makeEnv(d1, mem, createSpyR2())
+    const auth = { Authorization: 'Bearer tok-1' }
+    expect((await worker.fetch(req('/me/entitlement', { headers: auth }), env)).status).toBe(200)
+    expect((await worker.fetch(post('/auth/logout', {}, auth), env)).status).toBe(200)
+    expect((await worker.fetch(req('/me/entitlement', { headers: auth }), env)).status).toBe(401)
+    // 幂等：再登出一次、不带 token 都返回成功
+    expect((await worker.fetch(post('/auth/logout', {}, auth), env)).status).toBe(200)
+    expect((await worker.fetch(post('/auth/logout', {}), env)).status).toBe(200)
+    d1.close()
+  })
+
+  it('pipeline token can only read approved channel names, report status and poll', async () => {
+    const d1 = createSqliteD1()
+    const mem = createMemoryKv()
+    mem.data.set('uchan:@good', {
+      value: JSON.stringify({ handle: '@good', submittedBy: 'u@example.com', submittedAt: 1, status: 'approved' })
+    })
+    const env = makeEnv(d1, mem, createSpyR2(), { PIPELINE_TOKEN: 'pipe-secret' })
+    const pipe = { Authorization: 'Bearer pipe-secret' }
+
+    const approved = await worker.fetch(req('/admin/channels?status=approved', { headers: pipe }), env)
+    expect(approved.status).toBe(200)
+    expect(await approved.json()).toEqual({ channels: [{ handle: '@good', status: 'approved' }] })
+    expect((await worker.fetch(req('/admin/channels', { headers: pipe }), env)).status).toBe(403)
+
+    const status = await worker.fetch(
+      post('/admin/content-status', { state: 'running', startedAt: Date.now() }, pipe),
+      env
+    )
+    expect(status.status).toBe(200)
+
+    // 管理类接口一律拒绝
+    expect((await worker.fetch(post('/admin/cards', { plan: 'pro', days: 30, count: 1 }, pipe), env)).status).toBe(401)
+    expect((await worker.fetch(req('/admin/users', { headers: pipe }), env)).status).toBe(401)
+    expect((await worker.fetch(post('/admin/pipeline/run', {}, pipe), env)).status).toBe(401)
+    expect((await worker.fetch(req('/admin/pipeline', { headers: pipe }), env)).status).toBe(401)
+    d1.close()
   })
 })

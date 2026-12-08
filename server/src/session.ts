@@ -32,3 +32,8 @@ export async function readSession(
   await writeSession(kv, token, email, now)
   return email
 }
+
+/** 登出：删除会话，令牌立即失效（不存在也视为成功，幂等） */
+export async function deleteSession(kv: KVNamespace, token: string): Promise<void> {
+  await kv.delete(`token:${token}`)
+}

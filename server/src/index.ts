@@ -22,17 +22,19 @@ import {
   toEntitlement
 } from './logic'
 import { ADMIN_PAGE } from './admin-page'
-import { readSession, writeSession } from './session'
+import { deleteSession, readSession, writeSession } from './session'
 import { handlePipelineControl } from './pipeline-control'
 import { readPipelineMetrics, type PipelineMetrics } from '../../src/shared/pipeline'
 import { isMetadataKey, readContent, writeContent } from './content'
 import {
+  consumeRateLimit,
   createCardsBatch,
   ensureUserRecord,
   getUserRecord,
   importLegacyPage,
   listCardRecords,
   listUserRecords,
+  pruneRateLimits,
   redeemCardAtomic,
   resolvePendingCardAtomic,
   revokeCardAtomic,
@@ -51,14 +53,16 @@ import {
  *   card_redemptions  按卡密主键记录的入账凭证（与 cards/users 同事务）
  *   auth_codes        登录验证码、错误次数与已用标记
  *
+ * D1 rate_limits：发码/登录限流计数（强一致；KV 跨地域最终一致，做不了可靠限流）
+ *
  * KV 键布局：
- *   rl:code:<email>   发码限流，TTL 60 秒
  *   token:<token>     会话 → email，metadata.expiresAt；有效期 30 天，剩余 ≤7 天时续期
  *   pref:<email>      CuratedPrefs（精选偏好随账号同步，PUT 需付费档）
  *   uchan:<handle>    UserChannel（用户频道订阅：pending/approved/rejected，approved 进管线）
  *   config:graceDays  离线宽限天数（默认 7，Dashboard/CLI 改）
  *
- * Secrets（wrangler secret put / .dev.vars）：EMAIL_FROM + 二选一 RESEND_API_KEY（需自有域名）或 SENDGRID_API_KEY（单发件人验证即可）；ADMIN_TOKEN
+ * Secrets（wrangler secret put / .dev.vars）：EMAIL_FROM + 二选一 RESEND_API_KEY（需自有域名）或 SENDGRID_API_KEY（单发件人验证即可）；ADMIN_TOKEN；
+ *   PIPELINE_TOKEN（可选，采集执行端专用：只能轮询管线任务、上报管线状态、读取已审核频道名，不能发卡或改会员）
  * Vars：DEV_MODE=true 时 /auth/code 直接在响应里返回 devCode（仅本地调试用）
  */
 export interface Env {
@@ -70,6 +74,8 @@ export interface Env {
   SENDGRID_API_KEY?: string
   EMAIL_FROM?: string
   ADMIN_TOKEN?: string
+  /** Least-privilege token for the local pipeline runner (poll jobs, report status, read approved channels). */
+  PIPELINE_TOKEN?: string
   /** Optional production token override for local admin saves; defaults to ADMIN_TOKEN. */
   PRODUCTION_ADMIN_TOKEN?: string
   /** Explicit opt-in for local admin forwarding; absent means local writes only. */
@@ -80,6 +86,31 @@ export interface Env {
 const CODE_TTL_S = 600
 const MAX_CODE_ATTEMPTS = 5
 const DEFAULT_GRACE_DAYS = 7
+
+const MINUTE_MS = 60_000
+const HOUR_MS = 3_600_000
+const DAY_MS = 86_400_000
+/**
+ * 登录限流（D1 固定窗口）。每次重新发码都会重置该码的错误次数，所以必须再按邮箱/IP 限制总量：
+ * 每个邮箱每天最多 30 次登录尝试，6 位验证码被猜中的概率可忽略。
+ */
+const LIMITS = {
+  codeEmailInterval: { windowMs: MINUTE_MS, max: 1 },
+  codeEmailDaily: { windowMs: DAY_MS, max: 10 },
+  codeIpHourly: { windowMs: HOUR_MS, max: 20 },
+  loginEmailDaily: { windowMs: DAY_MS, max: 30 },
+  loginIpHourly: { windowMs: HOUR_MS, max: 60 }
+} as const
+
+/** 计入一次并判断是否超限 */
+async function overLimit(env: Env, key: string, limit: { windowMs: number; max: number }): Promise<boolean> {
+  return (await consumeRateLimit(env.DB, key, limit.windowMs)) > limit.max
+}
+
+/** Cloudflare 注入的客户端 IP；本地开发没有该头时不做 IP 维度限流 */
+function clientIp(req: Request): string | null {
+  return req.headers.get('CF-Connecting-IP')
+}
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -178,12 +209,20 @@ async function handleAuthCode(env: Env, req: Request): Promise<Response> {
   const body = await readJson<{ email?: string }>(req)
   const email = body?.email?.trim().toLowerCase() ?? ''
   if (!isValidEmail(email)) return json({ error: 'invalid email' }, 400)
-  if (await env.YTENSUB_KV.get(`rl:code:${email}`)) {
+  const ip = clientIp(req)
+  if (ip && (await overLimit(env, `code-ip:${ip}`, LIMITS.codeIpHourly))) {
+    return json({ error: 'too many requests, retry later' }, 429)
+  }
+  if (await overLimit(env, `code-60s:${email}`, LIMITS.codeEmailInterval)) {
     return json({ error: 'too frequent, retry in 60s' }, 429)
   }
+  if (await overLimit(env, `code-day:${email}`, LIMITS.codeEmailDaily)) {
+    return json({ error: 'too many codes today, retry tomorrow' }, 429)
+  }
+  // 顺带清理过期限流行（低频触发，避免表无限增长）
+  if (Math.random() < 0.02) await pruneRateLimits(env.DB).catch(() => {})
   const code = makeVerificationCode()
   await storeAuthCode(env.DB, email, code, Date.now() + CODE_TTL_S * 1000)
-  await env.YTENSUB_KV.put(`rl:code:${email}`, '1', { expirationTtl: 60 })
   const sent = await sendCodeEmail(env, email, code)
   if (!sent && env.DEV_MODE !== 'true') return json({ error: 'email not configured' }, 500)
   // DEV_MODE：本地调试没配邮件服务时直接把码带回，省得查数据库
@@ -195,6 +234,13 @@ async function handleLogin(env: Env, req: Request): Promise<Response> {
   const email = body?.email?.trim().toLowerCase() ?? ''
   const code = body?.code?.trim() ?? ''
   if (!isValidEmail(email) || !/^\d{6}$/.test(code)) return json({ error: 'bad request' }, 400)
+  const ip = clientIp(req)
+  if (ip && (await overLimit(env, `login-ip:${ip}`, LIMITS.loginIpHourly))) {
+    return json({ error: 'too many attempts, retry later' }, 429)
+  }
+  if (await overLimit(env, `login-day:${email}`, LIMITS.loginEmailDaily)) {
+    return json({ error: 'too many attempts today, retry tomorrow' }, 429)
+  }
 
   const now = Date.now()
   const verified = await verifyAuthCodeAtomic(env.DB, email, code, MAX_CODE_ATTEMPTS, now)
@@ -204,6 +250,13 @@ async function handleLogin(env: Env, req: Request): Promise<Response> {
   const token = crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().replaceAll('-', '')
   await writeSession(env.YTENSUB_KV, token, email, now)
   return json({ token, entitlement: toEntitlement(user, now, await graceDays(env), await globalFilterSensitive(env)) })
+}
+
+/** 登出：吊销当前会话 token（幂等；没带 token 也返回成功，客户端本地登出不受影响） */
+async function handleLogout(env: Env, req: Request): Promise<Response> {
+  const token = bearer(req)
+  if (token) await deleteSession(env.YTENSUB_KV, token)
+  return json({ ok: true })
 }
 
 async function handleRedeem(env: Env, req: Request): Promise<Response> {
@@ -266,8 +319,10 @@ async function handleChannelSubmit(env: Env, req: Request): Promise<Response> {
   return json({ ok: true, status: 'pending' })
 }
 
-async function handleAdminChannelsList(env: Env, req: Request): Promise<Response> {
+async function handleAdminChannelsList(env: Env, req: Request, pipelineOnly = false): Promise<Response> {
   const status = new URL(req.url).searchParams.get('status')
+  // 采集端令牌只能读已审核频道名：不暴露提交人邮箱等管理数据
+  if (pipelineOnly && status !== 'approved') return json({ error: 'forbidden' }, 403)
   const list = await env.YTENSUB_KV.list({ prefix: 'uchan:', limit: 500 })
   const channels: UserChannel[] = []
   for (const k of list.keys) {
@@ -275,6 +330,7 @@ async function handleAdminChannelsList(env: Env, req: Request): Promise<Response
     if (c && (!status || c.status === status)) channels.push(c)
   }
   channels.sort((a, b) => b.submittedAt - a.submittedAt)
+  if (pipelineOnly) return json({ channels: channels.map((c) => ({ handle: c.handle, status: c.status })) })
   return json({ channels })
 }
 
@@ -442,6 +498,12 @@ async function handleAdminAnnounceSet(env: Env, req: Request): Promise<Response>
 function adminOk(env: Env, req: Request): boolean {
   const token = bearer(req)
   return !!env.ADMIN_TOKEN && !!token && timingSafeEqualStr(token, env.ADMIN_TOKEN)
+}
+
+/** 采集执行端的最小权限令牌（未配置时只能用 ADMIN_TOKEN，兼容旧部署） */
+function pipelineOk(env: Env, req: Request): boolean {
+  const token = bearer(req)
+  return !!env.PIPELINE_TOKEN && !!token && timingSafeEqualStr(token, env.PIPELINE_TOKEN)
 }
 
 async function handleAdminCardsCreate(env: Env, req: Request): Promise<Response> {
@@ -619,6 +681,7 @@ export default {
       }
       if (pathname === '/auth/code' && req.method === 'POST') return await handleAuthCode(env, req)
       if (pathname === '/auth/login' && req.method === 'POST') return await handleLogin(env, req)
+      if (pathname === '/auth/logout' && req.method === 'POST') return await handleLogout(env, req)
       if (pathname === '/redeem' && req.method === 'POST') return await handleRedeem(env, req)
       if (pathname === '/me/entitlement' && req.method === 'GET') return await handleEntitlement(env, req)
       if (pathname === '/me/prefs' && req.method === 'GET') return await handlePrefsGet(env, req)
@@ -633,7 +696,9 @@ export default {
         })
       }
       if (pathname === '/admin/pipeline' || pathname.startsWith('/admin/pipeline/')) {
-        if (!adminOk(env, req)) return json({ error: 'unauthorized' }, 401)
+        // 执行端令牌只能轮询/上报（/admin/pipeline/poll）；提交运行与查看状态仍需管理员
+        const runnerPoll = pathname === '/admin/pipeline/poll' && pipelineOk(env, req)
+        if (!adminOk(env, req) && !runnerPoll) return json({ error: 'unauthorized' }, 401)
         return await handlePipelineControl(env.CONTENT_BUCKET, req)
       }
       if (pathname === '/admin/cards' && req.method === 'POST') {
@@ -649,15 +714,16 @@ export default {
         return await handleAdminUserLookup(env, req)
       }
       if (pathname === '/admin/channels' && req.method === 'GET') {
-        if (!adminOk(env, req)) return json({ error: 'unauthorized' }, 401)
-        return await handleAdminChannelsList(env, req)
+        if (adminOk(env, req)) return await handleAdminChannelsList(env, req)
+        if (pipelineOk(env, req)) return await handleAdminChannelsList(env, req, true)
+        return json({ error: 'unauthorized' }, 401)
       }
       if (pathname === '/admin/content-status' && req.method === 'GET') {
         if (!adminOk(env, req)) return json({ error: 'unauthorized' }, 401)
         return await handleAdminContentStatusGet(env)
       }
       if (pathname === '/admin/content-status' && req.method === 'POST') {
-        if (!adminOk(env, req)) return json({ error: 'unauthorized' }, 401)
+        if (!adminOk(env, req) && !pipelineOk(env, req)) return json({ error: 'unauthorized' }, 401)
         return await handleAdminContentStatusSet(env, req)
       }
       if (pathname === '/admin/channels/decide' && req.method === 'POST') {

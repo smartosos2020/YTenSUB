@@ -521,3 +521,31 @@ export async function redeemCardAtomic(
   }
   return { ok: false, status: 409, error: 'card already used' }
 }
+
+/**
+ * 固定窗口限流计数（私有 D1，单条原子 UPSERT，跨地域强一致）。
+ * 返回计入本次之后当前窗口内的次数；窗口过期则从 1 重新计数。
+ */
+export async function consumeRateLimit(
+  db: D1Database,
+  key: string,
+  windowMs: number,
+  now = Date.now()
+): Promise<number> {
+  const row = await db
+    .prepare(
+      `INSERT INTO rate_limits (key, window_start, count) VALUES (?1, ?2, 1)
+       ON CONFLICT(key) DO UPDATE SET
+         count = CASE WHEN rate_limits.window_start <= ?2 - ?3 THEN 1 ELSE rate_limits.count + 1 END,
+         window_start = CASE WHEN rate_limits.window_start <= ?2 - ?3 THEN ?2 ELSE rate_limits.window_start END
+       RETURNING count`
+    )
+    .bind(key, now, windowMs)
+    .first<{ count: number }>()
+  return Number(row?.count ?? 1)
+}
+
+/** 清理早已过期的限流行（窗口最长 1 天，留 1 天余量） */
+export async function pruneRateLimits(db: D1Database, now = Date.now()): Promise<void> {
+  await db.prepare('DELETE FROM rate_limits WHERE window_start < ?1').bind(now - 2 * 86_400_000).run()
+}

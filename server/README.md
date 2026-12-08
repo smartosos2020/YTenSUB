@@ -44,6 +44,7 @@ npx wrangler secret put RESEND_API_KEY
 
 npx wrangler secret put EMAIL_FROM                   # 发件地址：SendGrid 填验证过的邮箱；Resend 填验证域下的地址
 npx wrangler secret put ADMIN_TOKEN                  # 管理页 token，随机长串
+npx wrangler secret put PIPELINE_TOKEN               # 采集执行端专用 token（随机长串，与根目录 .env 同值）
 npm run deploy
 npm run db:import -- --base-url https://你的Worker地址 # 导入并核对旧账号/卡密；检查点支持中断恢复
 ```
@@ -54,11 +55,11 @@ npm run db:import -- --base-url https://你的Worker地址 # 导入并核对旧�
 
 管理页：`https://<worker>/admin`（输入 ADMIN_TOKEN）。
 
-内容管线会把最近运行状态同步到管理页「内容库概况」。运行 `npm run pipeline` 的机器需要在项目根目录 `.env` 配置 `ADMIN_TOKEN`（以及可选 `AUTH_API_URL`）；管线会报告运行中、成功/失败、最近进度和新增/总条目数。缺少管理 token 时仍会写入本机 `%APPDATA%/YTenSUB/pipeline-status.json`，但不会显示在 Cloudflare 管理页。
+内容管线会把最近运行状态同步到管理页「内容库概况」。运行 `npm run pipeline` 的机器需要在项目根目录 `.env` 配置 `PIPELINE_TOKEN`（以及可选 `AUTH_API_URL`；未配置时回退 `ADMIN_TOKEN`）；管线会报告运行中、成功/失败、最近进度和新增/总条目数。缺少管理 token 时仍会写入本机 `%APPDATA%/YTenSUB/pipeline-status.json`，但不会显示在 Cloudflare 管理页。
 
-管理页「内容管理 → 内容管线」可点击“运行内容管线”，采集仍由本机执行，完成后自动发布。采集电脑需配置根目录 `.env` 中的 `YOUTUBE_API_KEY`、`ADMIN_TOKEN` 和 `AUTH_API_URL`，并已有 `resources/dict.json`。先执行 `npm run pipeline:runner:start` 启动隐藏的执行端（或 `npm run pipeline:runner` 在前台查看日志），之后从后台按钮触发即可。执行端只响应手动提交的任务，不会定时采集；退出桌面应用不会停止独立执行端，电脑关机后需重新启动执行端。
+管理页「内容管理 → 内容管线」可点击“运行内容管线”，采集仍由本机执行，完成后自动发布。采集电脑需配置根目录 `.env` 中的 `YOUTUBE_API_KEY`、`PIPELINE_TOKEN` 和 `AUTH_API_URL`，并已有 `resources/dict.json`。先执行 `npm run pipeline:runner:start` 启动隐藏的执行端（或 `npm run pipeline:runner` 在前台查看日志），之后从后台按钮触发即可。执行端只响应手动提交的任务，不会定时采集；退出桌面应用不会停止独立执行端，电脑关机后需重新启动执行端。
 
-后台显示执行端在线状态、排队/执行/成功/失败、最新进度、新增条目与发布结果，内容页每 5 秒刷新状态。离线时禁止提交；重复点击不能创建并行任务。任务通过 `CONTENT_BUCKET` 内部的 `operations/pipeline-control.json` 和条件写入协调，无需新增服务或绑定，该路径不会通过内容 API 公开。执行端每 10 秒联系后台，失联 60 秒会停止采集进程，90 秒后任务超时；可在恢复连接后重新提交。只有固定的管线脚本会执行，浏览器不能传入命令或文件路径，鉴权沿用 `ADMIN_TOKEN`。手动 CLI 和远程触发也共用本机进程锁，避免同时修改内容库。
+后台显示执行端在线状态、排队/执行/成功/失败、最新进度、新增条目与发布结果，内容页每 5 秒刷新状态。离线时禁止提交；重复点击不能创建并行任务。任务通过 `CONTENT_BUCKET` 内部的 `operations/pipeline-control.json` 和条件写入协调，无需新增服务或绑定，该路径不会通过内容 API 公开。执行端每 10 秒联系后台，失联 60 秒会停止采集进程，90 秒后任务超时；可在恢复连接后重新提交。只有固定的管线脚本会执行，浏览器不能传入命令或文件路径。执行端用 `PIPELINE_TOKEN` 鉴权，它只能轮询/上报管线任务、上报管线状态、读取已审核频道名，不能发卡、查询或修改会员；子进程只继承运行所需的环境变量。旧部署未配置 `PIPELINE_TOKEN` 时仍可用 `ADMIN_TOKEN`，但执行端会提示迁移。手动 CLI 和远程触发也共用本机进程锁，避免同时修改内容库。
 
 执行端日志位于 `%APPDATA%/YTenSUB/pipeline-runner.log`，采集日志位于同目录 `pipeline.log`；任务本地状态按 jobId 对应，旧的成功记录不会冒充新任务。仅升级后台及执行端即可使用，无需重新打包桌面客户端。
 
@@ -84,3 +85,8 @@ npx wrangler kv key put config:graceDays 14 --binding YTENSUB_KV
 
 # 手动开通/调整某用户权益：使用管理页的操作台（写 D1，不能再修改旧 user:* KV 记录）
 ```
+
+## 登录安全与限流
+
+- 登录相关限流计数存放在私有 D1 的 `rate_limits` 表（迁移 `0003_rate_limits.sql`），强一致、跨地域生效：每个邮箱 60 秒内只能发 1 次验证码、每天最多 10 次；每个 IP 每小时最多发 20 次；每个邮箱每天最多 30 次登录尝试、每个 IP 每小时最多 60 次。升级后需执行 `npx wrangler d1 migrations apply ytensub-db --remote`。
+- `POST /auth/logout` 会删除当前会话 token，客户端退出登录时调用，令牌立即失效。
