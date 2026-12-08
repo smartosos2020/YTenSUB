@@ -108,7 +108,11 @@ export interface SentenceController {
   newVideo(): void
 }
 
-export function createSentenceController(port: PlayerPort): SentenceController {
+/** 循环中，tick 的播放位置偏离"上一 tick + 按倍速流逝的时间"超过这么多秒，就当作用户自己拖了进度 */
+export const JUMP_TOLERANCE = 1.0
+
+/** clock：毫秒时钟（测试可注入），用来推算两次 tick 之间应当播放到的位置 */
+export function createSentenceController(port: PlayerPort, clock: () => number = Date.now): SentenceController {
   let cues: Cue[] = []
   let loopIdx = -1
   let looping = false
@@ -117,6 +121,8 @@ export function createSentenceController(port: PlayerPort): SentenceController {
   // 控制器自己发起 seek 后，播放器可能还会报几个旧时间的 tick；等到落点附近的 tick 再恢复循环逻辑
   let pendingSeek: number | null = null
   let staleTicks = 0
+  // 上一个有效 tick 的播放位置与时钟读数（用户跳转检测的基准）；null = 没有基准，下一个 tick 不做检测
+  let lastTick: { time: number; at: number } | null = null
   let state: ControllerState = {
     looping: false,
     rate: 1,
@@ -158,6 +164,7 @@ export function createSentenceController(port: PlayerPort): SentenceController {
     time = cues[j].start
     pendingSeek = time
     staleTicks = 0
+    lastTick = null
     port.seek(time)
     commit({ progress: progress() })
   }
@@ -174,6 +181,7 @@ export function createSentenceController(port: PlayerPort): SentenceController {
       cues = next
       loopIdx = -1
       pendingSeek = null
+      lastTick = null
       commit({ progress: progress() })
     },
     onTick(t) {
@@ -187,6 +195,9 @@ export function createSentenceController(port: PlayerPort): SentenceController {
         }
       }
       if (!stale) time = t.time
+      // 跳转检测用本 tick 之前的播放状态与倍速
+      const wasPlaying = state.playing
+      const lastRate = state.rate
       const patch: Partial<ControllerState> = {}
       if (t.rate !== undefined) {
         if (pendingReset) {
@@ -202,17 +213,28 @@ export function createSentenceController(port: PlayerPort): SentenceController {
         commit(patch)
         return
       }
+      const now = clock()
+      let loopSeek: number | null = null
       if (looping) {
+        // 用户自己拖了进度（偏离按倍速推算的位置太多）：循环改为跟随落点所在的句子
+        if (lastTick) {
+          const expected = lastTick.time + (wasPlaying ? ((now - lastTick.at) / 1000) * lastRate : 0)
+          if (Math.abs(time - expected) > JUMP_TOLERANCE) loopIdx = anchorCue(cues, time)
+        }
         const r = loopStep(cues, loopIdx, time)
         loopIdx = r.loopIdx
-        if (r.seekTo !== null) port.seek(r.seekTo)
+        loopSeek = r.seekTo
       }
+      // 循环回跳后的落点 tick 不做跳转检测
+      lastTick = loopSeek === null ? { time, at: now } : null
+      if (loopSeek !== null) port.seek(loopSeek)
       patch.progress = progress()
       commit(patch)
     },
     toggleLoop() {
       looping = !looping
       loopIdx = looping ? anchorCue(cues, time) : -1
+      lastTick = null
       commit({ looping })
     },
     prev: () => step(-1),
@@ -222,6 +244,7 @@ export function createSentenceController(port: PlayerPort): SentenceController {
       time = t
       pendingSeek = t
       staleTicks = 0
+      lastTick = null
       port.seek(t)
       commit({ progress: progress() })
     },
@@ -238,6 +261,7 @@ export function createSentenceController(port: PlayerPort): SentenceController {
       loopIdx = -1
       pendingReset = true
       pendingSeek = null
+      lastTick = null
       time = 0
       commit({ looping: false, progress: progress() })
     }

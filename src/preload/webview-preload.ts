@@ -71,6 +71,8 @@ function main(): void {
       // 焦点在 shadow DOM 里的输入框时 e.target 会被重定向成宿主元素：取事件路径上最里层的节点
       const target = e.composedPath()[0] ?? e.target
       if (target instanceof Element && target.closest(TEXT_ENTRY_SELECTOR)) return
+      // contenteditable="plaintext-only" 或从祖先继承的可编辑区域，选择器匹配不到
+      if (target instanceof HTMLElement && target.isContentEditable) return
       send({ kind: 'key', key })
     },
     true

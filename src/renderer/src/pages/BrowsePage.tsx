@@ -59,8 +59,9 @@ interface HostMessage {
   rect?: { x: number; y: number; width: number; height: number }
 }
 
+/** 切换播放 / 暂停；返回页面里是否有 video */
 const TOGGLE_PLAY_SCRIPT =
-  '(() => { const v = document.querySelector("video"); if (v) { if (v.paused) void v.play(); else v.pause() } })()'
+  '(() => { const v = document.querySelector("video"); if (!v) return false; if (v.paused) void v.play(); else v.pause(); return true })()'
 
 function toUrl(input: string): string {
   const s = input.trim()
@@ -449,7 +450,13 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
   const port: PlayerPort = {
     seek,
     togglePlay: () => {
-      wvRef.current?.executeJavaScript(TOGGLE_PLAY_SCRIPT).catch(() => {})
+      wvRef.current
+        ?.executeJavaScript(TOGGLE_PLAY_SCRIPT)
+        .then((hasVideo) => {
+          // 首页 / 搜索页没有视频，切换落空：播放键回到"播放"（视频页由时钟 tick 校正）
+          if (!hasVideo) onTick({ time: timeRef.current, paused: true })
+        })
+        .catch(() => {})
     },
     setRate: (rate) => {
       wvRef.current?.executeJavaScript(rateScript(rate)).catch(() => {})
@@ -459,6 +466,10 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
   const { onTick, newVideo, toggleLoop, toggleSlow, seekTo } = controls
   // 上一次 page 消息的视频：换视频时控制器关循环、倍速回到 1×
   const pageVideoIdRef = useRef<string | null | undefined>(undefined)
+  // 还没进视频页：播放键显示"播放"（控制器默认按在播处理）
+  useEffect(() => {
+    onTick({ time: 0, paused: true })
+  }, [onTick])
 
   /** 按当前时钟重算当前句；只有序号变化才 setState（页面隐藏时不算，回到页面再补算） */
   const syncActiveIdx = useCallback((): void => {
@@ -596,12 +607,14 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
           setVideo(null)
           setCues([])
           resetZh()
+          onTick({ time: 0, paused: true }) // 非视频页不再上报时钟：播放键回到"播放"
         }
       } else if (msg.kind === 'time' && typeof msg.time === 'number') {
         timeRef.current = msg.time
-        // 只在换句时重渲染；浏览页隐藏（display:none）时不触发渲染，切回时补算
+        // 当前句序号只在换句时重渲染；浏览页隐藏（display:none）时不算，切回时补算
         if (isActiveRef.current) syncActiveIdx()
-        // 句子控制器：单句循环回跳、句子进度、倍速与播放状态（页面隐藏时循环照常生效）
+        // 句子控制器：单句循环回跳、句子进度、倍速与播放状态。页面隐藏时循环照常生效，
+        // 句子进度变化（每换一句）仍会让隐藏的页面重渲染一次
         onTick({
           time: msg.time,
           rate: typeof msg.rate === 'number' ? msg.rate : undefined,
@@ -714,8 +727,9 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
     active: isActive,
     handlers: {
       'toggle-play': controls.togglePlay,
-      'back-5': () => seek(Math.max(0, timeRef.current - 5)),
-      'forward-5': () => seek(timeRef.current + 5),
+      // 经控制器跳转：单句循环开着时随之改循环落点那句
+      'back-5': () => seekTo(Math.max(0, timeRef.current - 5)),
+      'forward-5': () => seekTo(timeRef.current + 5),
       prev: controls.prev,
       next: controls.next,
       'toggle-loop': toggleLoop,

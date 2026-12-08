@@ -546,12 +546,16 @@ export default function LocalPage({ isActive = true, openRequest }: {
   useWatchShortcuts({
     active: isActive,
     handlers: {
-      'toggle-play': controls.togglePlay,
+      // 没有打开视频：没有可播放的东西（同切句条的播放键禁用）
+      'toggle-play': () => {
+        if (media) controls.togglePlay()
+      },
+      // 经控制器跳转：单句循环开着时随之改循环落点那句
       'back-5': () => {
-        if (videoRef.current) seek(videoRef.current.currentTime - 5)
+        if (videoRef.current) controls.seekTo(Math.max(0, videoRef.current.currentTime - 5))
       },
       'forward-5': () => {
-        if (videoRef.current) seek(videoRef.current.currentTime + 5)
+        if (videoRef.current) controls.seekTo(videoRef.current.currentTime + 5)
       },
       prev: controls.prev,
       next: controls.next,
@@ -886,7 +890,7 @@ export default function LocalPage({ isActive = true, openRequest }: {
               />
             </div>
             {/* 切句条：固定在右栏底部，字幕 / 播放列表两个页签共用 */}
-            <SentenceBar controls={controls} disabled={shiftedCues.length === 0} />
+            <SentenceBar controls={controls} disabled={shiftedCues.length === 0} playDisabled={!media} />
           </div>
         </aside>
       </div>

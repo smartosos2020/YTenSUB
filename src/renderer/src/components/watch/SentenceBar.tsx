@@ -22,8 +22,19 @@ const RATE_OPTIONS = RATE_PRESETS.map((rate) => ({
   ...(rate === SLOW_RATE ? { tip: '慢放', shortcut: 'S' } : {})
 }))
 
-/** 切句条：上一句 / 单句循环 / 播放暂停 / 下一句 / 倍速，下面一行是句子进度和快捷键提示 */
-export function SentenceBar({ controls, disabled }: { controls: SentenceControls; disabled: boolean }): JSX.Element {
+/**
+ * 切句条：上一句 / 单句循环 / 播放暂停 / 下一句 / 倍速，下面一行是句子进度和快捷键提示。
+ * disabled：没有字幕，切句与循环不可用；playDisabled：没有可播放的视频，播放按钮不可用
+ */
+export function SentenceBar({
+  controls,
+  disabled,
+  playDisabled = false
+}: {
+  controls: SentenceControls
+  disabled: boolean
+  playDisabled?: boolean
+}): JSX.Element {
   const { looping, playing, rate, progress } = controls
   const preset = (RATE_PRESETS as readonly number[]).includes(rate) ? String(rate) : null
   return (
@@ -46,6 +57,7 @@ export function SentenceBar({ controls, disabled }: { controls: SentenceControls
           <IconButton
             label={playing ? '暂停' : '播放'}
             shortcut="Space"
+            disabled={playDisabled}
             onMouseDown={keepFocus}
             onClick={controls.togglePlay}
           >

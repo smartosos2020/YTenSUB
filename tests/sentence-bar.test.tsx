@@ -5,6 +5,7 @@ import type { Cue } from '../src/shared/captions'
 import type { PlayerPort } from '../src/shared/sentence-nav'
 import { TEXT_ENTRY_SELECTOR } from '../src/shared/watch-shortcuts'
 import { useSentenceControls, type SentenceControls } from '../src/renderer/src/hooks/useSentenceControls'
+import { useWatchShortcuts } from '../src/renderer/src/hooks/useWatchShortcuts'
 import { SentenceBar } from '../src/renderer/src/components/watch/SentenceBar'
 import { TooltipProvider } from '../src/renderer/src/components/ui/tooltip'
 
@@ -143,6 +144,16 @@ describe('SentenceBar', () => {
     expect(controls.setRate).toHaveBeenCalledWith(2)
   })
 
+  it('playDisabled disables only the play button', () => {
+    const view = render(
+      <TooltipProvider>
+        <SentenceBar controls={fakeControls({ playing: false })} disabled={false} playDisabled />
+      </TooltipProvider>
+    )
+    expect((view.getByRole('button', { name: '播放' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((view.getByRole('button', { name: '下一句' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
   it('disables sentence navigation and loop without captions, keeps play and rate', () => {
     const view = renderBar(fakeControls({ progress: { n: 0, total: 0 } }), true)
     expect((view.getByRole('button', { name: '上一句' }) as HTMLButtonElement).disabled).toBe(true)
@@ -151,6 +162,55 @@ describe('SentenceBar', () => {
     expect((view.getByRole('button', { name: '暂停' }) as HTMLButtonElement).disabled).toBe(false)
     expect((view.getByRole('radio', { name: '1×' }) as HTMLButtonElement).disabled).toBe(false)
     expect((view.getByRole('button', { name: '更多倍速' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+})
+
+describe('useWatchShortcuts', () => {
+  function mount() {
+    const handlers = {
+      'toggle-play': vi.fn(),
+      'back-5': vi.fn(),
+      'forward-5': vi.fn(),
+      prev: vi.fn(),
+      next: vi.fn(),
+      'toggle-loop': vi.fn(),
+      'toggle-slow': vi.fn()
+    }
+    const hook = renderHook(() => useWatchShortcuts({ active: true, handlers }))
+    return { handlers, hook }
+  }
+
+  it('runs the action and prevents the default', () => {
+    const { handlers, hook } = mount()
+    expect(fireEvent.keyDown(document.body, { key: 'ArrowDown' })).toBe(false)
+    expect(handlers.next).toHaveBeenCalledOnce()
+    hook.unmount()
+  })
+
+  it('skips keys another handler already consumed', () => {
+    const { handlers, hook } = mount()
+    const consume = (e: Event): void => e.preventDefault()
+    document.body.addEventListener('keydown', consume)
+    fireEvent.keyDown(document.body, { key: 'ArrowDown' })
+    document.body.removeEventListener('keydown', consume)
+    expect(handlers.next).not.toHaveBeenCalled()
+    hook.unmount()
+  })
+
+  it('skips keys typed inside a menu (typeahead r / s)', () => {
+    const { handlers, hook } = mount()
+    const menu = document.createElement('div')
+    menu.setAttribute('role', 'menu')
+    const item = document.createElement('div')
+    item.setAttribute('role', 'menuitemcheckbox')
+    menu.appendChild(item)
+    document.body.appendChild(menu)
+    fireEvent.keyDown(item, { key: 'r' })
+    fireEvent.keyDown(item, { key: 's' })
+    menu.remove()
+    expect(handlers['toggle-loop']).not.toHaveBeenCalled()
+    expect(handlers['toggle-slow']).not.toHaveBeenCalled()
+    hook.unmount()
   })
 })
 

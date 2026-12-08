@@ -9,7 +9,8 @@ import {
   toggleSlow,
   sentenceProgress,
   formatClock,
-  createSentenceController
+  createSentenceController,
+  JUMP_TOLERANCE
 } from '../src/shared/sentence-nav'
 import { rateScript } from '../src/shared/player-scripts'
 
@@ -191,6 +192,66 @@ describe('createSentenceController', () => {
     expect(port.seek).not.toHaveBeenCalled()
     c.onTick({ time: 5.3 })
     expect(port.seek).toHaveBeenCalledWith(3)
+  })
+  describe('user jumps while looping (fake clock)', () => {
+    // 相邻两句：循环第一句时，拖到第二句的位置仍在第一句的宽限窗口里
+    const adjacent: Cue[] = [
+      { start: 10, dur: 3.5, text: 'x' },
+      { start: 13.5, dur: 3.5, text: 'y' }
+    ]
+    function looped(startAt: number) {
+      let now = 0
+      const port = { seek: vi.fn(), togglePlay: vi.fn(), setRate: vi.fn() }
+      const c = createSentenceController(port, () => now)
+      c.setCues(adjacent)
+      c.onTick({ time: startAt, rate: 1, paused: false })
+      c.toggleLoop()
+      /** 时钟前进 ms 后报一个 tick */
+      const tick = (time: number, ms = 300, paused = false): void => {
+        now += ms
+        c.onTick({ time, rate: 1, paused })
+      }
+      return { port, c, tick }
+    }
+
+    it('dragging into the next cue makes the loop follow, no seek back', () => {
+      const { port, tick } = looped(11)
+      tick(11.3)
+      tick(11.6)
+      tick(14.0) // 用户把进度条拖到第二句
+      expect(port.seek).not.toHaveBeenCalled()
+      tick(14.3)
+      tick(16.8, 2500)
+      expect(port.seek).not.toHaveBeenCalled()
+      tick(17.2, 400) // 第二句自然播完：回到第二句句首
+      expect(port.seek).toHaveBeenCalledTimes(1)
+      expect(port.seek).toHaveBeenLastCalledWith(13.5)
+    })
+
+    it('natural playback past the end still snaps back', () => {
+      const { port, tick } = looped(12.9)
+      tick(13.2)
+      tick(13.5)
+      expect(port.seek).not.toHaveBeenCalled()
+      tick(13.8)
+      expect(port.seek).toHaveBeenCalledWith(10)
+    })
+
+    it('paused ticks never count as a jump when time is unchanged', () => {
+      const { port, tick } = looped(13.0)
+      tick(13.3)
+      tick(13.6)
+      tick(13.6, 300, true)
+      tick(13.6, 5000, true)
+      tick(13.6, 5000, true)
+      expect(port.seek).not.toHaveBeenCalled()
+      tick(13.9) // 恢复播放越过句尾：仍循环原来那句
+      expect(port.seek).toHaveBeenCalledWith(10)
+    })
+
+    it('exports the tolerance', () => {
+      expect(JUMP_TOLERANCE).toBe(1)
+    })
   })
   it('seekTo updates progress immediately', () => {
     const { c } = makeController()

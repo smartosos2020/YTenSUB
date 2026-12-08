@@ -213,6 +213,33 @@ describe('App 冒烟', () => {
     view.unmount()
   })
 
+  it('浏览页播放键：页面里没有视频时保持"播放"，离开视频页回到"播放"', async () => {
+    const view = render(<MantineProvider><App /></MantineProvider>)
+    await act(async () => { await Promise.resolve() })
+    const webview = view.container.querySelector('webview') as unknown as HTMLElement & {
+      executeJavaScript: ReturnType<typeof vi.fn>
+    }
+    Object.assign(webview, { insertCSS: vi.fn(async () => '') })
+    expect(view.getByRole('button', { name: '播放' })).toBeTruthy()
+
+    // 首页 / 搜索页：切换脚本找不到 video，播放键不变
+    webview.executeJavaScript = vi.fn(async () => false)
+    await act(async () => { fireEvent.keyDown(document.body, { key: ' ' }) })
+    expect(view.getByRole('button', { name: '播放' })).toBeTruthy()
+
+    // 视频页：切换生效；随后导航离开视频页，播放键回到"播放"
+    webview.executeJavaScript = vi.fn(async () => true)
+    await act(async () => { fireEvent.keyDown(document.body, { key: ' ' }) })
+    expect(view.getByRole('button', { name: '暂停' })).toBeTruthy()
+    await act(async () => {
+      webview.dispatchEvent(Object.assign(new Event('ipc-message'), {
+        channel: 'ytensub', args: [{ kind: 'page', videoId: null, url: 'https://www.youtube.com/' }]
+      }))
+    })
+    expect(view.getByRole('button', { name: '播放' })).toBeTruthy()
+    view.unmount()
+  })
+
   it('同一视频再次从收藏打开：webview 重新加载该视频，且不重挂载（保留 webview 历史）', async () => {
     const favA = {
       videoId: 'AAAAAAAAAAA', title: 'Video A', channel: 'Ch', thumbnail: '',

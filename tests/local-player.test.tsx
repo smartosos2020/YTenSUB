@@ -187,6 +187,40 @@ describe('本地播放器交互', () => {
     expect(play).not.toHaveBeenCalled()
   })
 
+  it('循环中按 → 经句子控制器跳转：进度立即更新，循环跟到落点那句', async () => {
+    const picked = await apiMock.localPickVideo()
+    apiMock.localPickVideo.mockResolvedValueOnce({
+      ...picked,
+      sidecarSubtitle: {
+        fileName: 'three.srt',
+        text: '1\n00:00:00,000 --> 00:00:03,500\nHello world\n\n2\n00:00:03,500 --> 00:00:07,000\nSecond line\n\n3\n00:00:07,000 --> 00:00:10,000\nThird line\n'
+      }
+    })
+    const view = await openPlayer()
+    const { video } = view
+    Object.defineProperty(video, 'readyState', { configurable: true, value: 4 })
+    video.currentTime = 1
+    fireEvent.timeUpdate(video)
+    fireEvent.keyDown(document.body, { key: 'r' })
+    fireEvent.keyDown(document.body, { key: 'ArrowRight' })
+    expect(video.currentTime).toBe(6)
+    expect(view.getByText('第 2 / 3 句')).toBeTruthy()
+    fireEvent.timeUpdate(video)
+    await advance(1200)
+    video.currentTime = 7.2 // 新句自然播完：回到新句句首，而不是原来那句
+    fireEvent.timeUpdate(video)
+    expect(video.currentTime).toBe(3.5)
+  })
+
+  it('没有打开视频时播放键不可用，Space 也不会把它切成"暂停"', async () => {
+    const view = render(<MantineProvider><TooltipProvider><LocalPage isActive /></TooltipProvider></MantineProvider>)
+    await act(async () => {})
+    expect((view.getByRole('button', { name: '播放' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.keyDown(document.body, { key: ' ' })
+    expect(view.getByRole('button', { name: '播放' })).toBeTruthy()
+    expect(view.queryByRole('button', { name: '暂停' })).toBeNull()
+  })
+
   it('关闭悬停翻译设置时，只暂停字幕，不自动查询单词', async () => {
     apiMock.settingsGet.mockResolvedValue({ ...DEFAULT_SETTINGS, hoverTranslate: false })
     const { container, word } = await openPlayer()
