@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import * as Haptics from 'expo-haptics'
@@ -9,7 +9,7 @@ import Compass from 'lucide-react-native/icons/compass'
 import BookOpen from 'lucide-react-native/icons/book-open'
 import Bookmark from 'lucide-react-native/icons/bookmark'
 import User from 'lucide-react-native/icons/user'
-import { formatBadge } from '../../../src/shared/review'
+import { countDue, formatBadge } from '../../../src/shared/review'
 import type { AppTab } from '../lib/back'
 import { useTheme } from '../lib/theme'
 
@@ -24,15 +24,21 @@ const TABS: { key: AppTab; label: string; Icon: LucideIcon }[] = [
 interface Props {
   active: AppTab
   onChange(t: AppTab): void
-  /** 学习项角标：到期词数 */
-  studyBadge: number
+  /** 生词列表：角标到期词数由本组件按当前时间算 */
+  vocab: readonly { reviewDue?: number }[]
 }
 
 /** 底部标签栏：5 个带文字的标签，半透明底 + 顶部细线；底部安全区计入内边距 */
-export default function TabBar({ active, onChange, studyBadge }: Props): React.JSX.Element {
+export default function TabBar({ active, onChange, vocab }: Props): React.JSX.Element {
   const { p } = useTheme()
   const insets = useSafeAreaInsets()
-  const badge = formatBadge(studyBadge)
+  // 每分钟按当前时间重算到期数；计时器放在这里，只重渲染标签栏而不是整个 Main
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000)
+    return () => clearInterval(timer)
+  }, [])
+  const badge = formatBadge(countDue(vocab, now))
 
   return (
     <View

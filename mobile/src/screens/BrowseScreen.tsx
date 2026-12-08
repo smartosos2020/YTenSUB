@@ -3,7 +3,10 @@ import { Alert, Animated, AppState, Easing, Linking, PanResponder, PermissionsAn
 import { WebView, WebViewMessageEvent, WebViewNavigation } from 'react-native-webview'
 import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes'
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake'
-import Svg, { Polygon, Polyline } from 'react-native-svg'
+import Star from 'lucide-react-native/icons/star'
+import AsyncStorage from '@react-native-async-storage/async-storage'
+import { WatchDivider } from '../components/WatchDivider'
+import { loadWatchPrefs, saveWatchPrefs, WATCH_PREFS_KEY } from '../lib/watch-prefs'
 import CaptionList from '../components/CaptionList'
 import TranslateSheet from '../components/TranslateSheet'
 import { alignCuesToEn, Cue, findActiveCueIndex, parseCaptionText } from '../../../src/shared/captions'
@@ -119,7 +122,7 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
   const [showZh, setShowZh] = useState(true)
   // 当前视频是否已收藏
   const [isFav, setIsFav] = useState(false)
-  const { dark, colors } = useTheme()
+  const { colors, p } = useTheme()
   // 扩缩箭头旋转动画（0=指下/展开，1=旋转180°/收起）
   const chevAnim = useRef(new Animated.Value(0)).current
   // 展开时网页/字幕各保留至少 10%；收起仍允许网页占满，重新展开恢复拖动位置。
@@ -139,6 +142,18 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
     playerH.stopAnimation()
     playerH.setValue(collapsedRef.current ? Math.max(0, rootH.current - barH.current) : expandedHeight())
   }
+  // 偏好：英/双、网页高度占比、折叠；经 ref 取最新值，保存失败静默
+  const showZhRef = useRef(true)
+  const prefsTouched = useRef(false)
+  const savePrefs = (): void => {
+    prefsTouched.current = true
+    void saveWatchPrefs(
+      { showZh: showZhRef.current, ratio: expandedRatio.current, collapsed: collapsedRef.current },
+      (v) => AsyncStorage.setItem(WATCH_PREFS_KEY, v)
+    )
+  }
+  const savePrefsRef = useRef(savePrefs)
+  savePrefsRef.current = savePrefs
   const dividerPan = useMemo(() => PanResponder.create({
     // Only the middle handle owns the drag; the arrow and option buttons retain their taps.
     onMoveShouldSetPanResponder: (_, g) => rootH.current > barH.current && barH.current > 0 &&
@@ -155,6 +170,7 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
       expandedRatio.current = height / available
       playerH.setValue(height)
     },
+    onPanResponderRelease: () => savePrefsRef.current(),
     onPanResponderTerminationRequest: () => false
   }), [playerH])
   const lastExtractRef = useRef('')
@@ -290,6 +306,7 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
     const next = !collapsedRef.current
     collapsedRef.current = next
     setSubsCollapsed(next)
+    savePrefs()
     if (rootH.current > 0 && barH.current > 0) {
       Animated.timing(playerH, {
         toValue: next ? Math.max(0, rootH.current - barH.current) : expandedHeight(),
@@ -302,14 +319,31 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
     }
   }
 
-  // 双语/英文分段滑块位置动画
-  const [segW, setSegW] = useState(0)
-  const segAnim = useRef(new Animated.Value(0)).current
+  const onShowZhChange = (v: boolean): void => {
+    showZhRef.current = v
+    setShowZh(v)
+    savePrefs()
+  }
+
+  // 挂载时读偏好并直接套用（不播放动画）；异步进行，不阻塞 WebView 挂载。
+  // 用户在读完之前已操作过则放弃套用
   React.useEffect(() => {
-    Animated.timing(segAnim, { toValue: showZh ? 0 : 1, duration: 220, useNativeDriver: true }).start()
-  }, [showZh, segAnim])
-  // 容器 padding 2 无 border：选项/滑块宽 = (外宽 - 4)/2；onLayout 量到前兜底 26 防首帧塌陷
-  const segItemW = segW > 0 ? (segW - 4) / 2 : 26
+    let alive = true
+    void loadWatchPrefs(() => AsyncStorage.getItem(WATCH_PREFS_KEY)).then((prefs) => {
+      if (!alive || prefsTouched.current) return
+      expandedRatio.current = prefs.ratio
+      collapsedRef.current = prefs.collapsed
+      showZhRef.current = prefs.showZh
+      setSubsCollapsed(prefs.collapsed)
+      setShowZh(prefs.showZh)
+      chevAnim.setValue(prefs.collapsed ? 1 : 0)
+      resizeLayout()
+    })
+    return () => {
+      alive = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // 换视频时查一次是否已收藏
   React.useEffect(() => {
@@ -548,66 +582,34 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
           allowsFullscreenVideo
           javaScriptEnabled
         />
+        {/* 收藏星标：视频右上角，有视频时才显示 */}
+        {videoId !== '' && (
+          <TouchableOpacity
+            accessibilityLabel={isFav ? '取消收藏' : '收藏'}
+            style={[styles.fab, { backgroundColor: p.glass, borderColor: p.line }]}
+            activeOpacity={0.8}
+            onPress={onFavPress}
+          >
+            <Star size={18} color={isFav ? p.accent : p.fg2} fill={isFav ? p.accent : 'none'} />
+          </TouchableOpacity>
+        )}
       </Animated.View>
       {/* 字幕选项栏：左=扩缩，右=日夜切换 + 双语/英文 */}
       <View
-        style={[styles.optBar, { backgroundColor: colors.bar, borderBottomColor: colors.border }]}
+        style={[styles.optBar, { backgroundColor: p.panel, borderBottomColor: p.line }]}
         onLayout={(e) => {
           barH.current = e.nativeEvent.layout.height
           resizeLayout()
         }}
       >
-        <TouchableOpacity accessibilityLabel={subsCollapsed ? '展开字幕' : '收起字幕'} onPress={toggleSubs} activeOpacity={0.7} hitSlop={8} style={styles.chevBtn}>
-          <Animated.View style={{ transform: [{ rotate: chevSpin }] }}>
-            <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={colors.subtext} strokeWidth={2}>
-              <Polyline points="6 9 12 15 18 9" strokeLinecap="round" strokeLinejoin="round" />
-            </Svg>
-          </Animated.View>
-        </TouchableOpacity>
-        <View pointerEvents="box-none" style={styles.dragHandleLayer}>
-          <View
-            {...dividerPan.panHandlers}
-            style={styles.dragHandle}
-            accessibilityLabel="上下拖动调整网页和字幕高度"
-          >
-            <View style={[styles.dragGrip, { backgroundColor: colors.subtext }]} />
-          </View>
-        </View>
-        <View style={styles.optRight}>
-          <View
-            style={[
-              styles.seg,
-              { backgroundColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)' }
-            ]}
-            onLayout={(e) => setSegW(e.nativeEvent.layout.width)}
-          >
-            <Animated.View
-              style={[
-                styles.segSlider,
-                {
-                  width: segItemW,
-                  backgroundColor: colors.accent,
-                  transform: [{ translateX: Animated.multiply(segAnim, segItemW) }]
-                }
-              ]}
-            />
-            {([true, false] as const).map((zh) => {
-              const on = showZh === zh
-              return (
-                <TouchableOpacity
-                  key={zh ? 'zh' : 'en'}
-                  onPress={() => setShowZh(zh)}
-                  activeOpacity={0.8}
-                  style={[styles.segItem, { width: segItemW }]}
-                >
-                  <Text style={[styles.segText, { color: on ? '#FFFFFF' : colors.subtext }, on && styles.segTextOn]}>
-                    {zh ? '双' : '英'}
-                  </Text>
-                </TouchableOpacity>
-              )
-            })}
-          </View>
-        </View>
+        <WatchDivider
+          collapsed={subsCollapsed}
+          onToggleCollapsed={toggleSubs}
+          showZh={showZh}
+          onShowZhChange={onShowZhChange}
+          panHandlers={dividerPan.panHandlers}
+          chevronRotate={chevSpin}
+        />
       </View>
       {/* 字幕区常挂载：player 高度动画时字幕区被挤压/释放（overflow 隐藏） */}
       <View style={styles.subsArea}>
@@ -641,21 +643,6 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
         }}
         onVocabChanged={onVocabChanged}
       />
-      {/* 悬浮收藏：播放中才显示，底部导航上方；无背景无边框，只留星形 icon */}
-      {videoId !== '' && (
-        <TouchableOpacity style={styles.fab} activeOpacity={0.8} onPress={onFavPress}>
-          <Svg width={22} height={22} viewBox="0 0 24 24">
-            <Polygon
-              points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
-              fill={isFav ? colors.accent : 'none'}
-              stroke={isFav ? colors.accent : colors.subtext}
-              strokeWidth={1.9}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </Svg>
-        </TouchableOpacity>
-      )}
     </View>
   )
 }
@@ -672,35 +659,14 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     borderBottomWidth: StyleSheet.hairlineWidth
   },
-  chevBtn: { padding: 4, zIndex: 1 },
-  dragHandleLayer: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
-  dragHandle: { width: 72, height: 26, alignItems: 'center', justifyContent: 'center' },
-  dragGrip: { width: 36, height: 4, borderRadius: 2, opacity: 0.45 },
-  optRight: { flexDirection: 'row', alignItems: 'center', gap: 8, zIndex: 1 },
-  seg: {
-    position: 'relative',
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 999,
-    height: 26,
-    padding: 2
-  },
-  segSlider: {
-    position: 'absolute',
-    top: 2,
-    bottom: 2,
-    left: 2,
-    borderRadius: 999
-  },
-  segItem: { alignItems: 'center', justifyContent: 'center', alignSelf: 'stretch', zIndex: 1 },
-  segText: { fontSize: 12 },
-  segTextOn: { fontWeight: '700' },
   fab: {
     position: 'absolute',
-    right: 16,
-    bottom: 76,
-    width: 40,
-    height: 40,
+    top: 8,
+    right: 8,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center'
   }

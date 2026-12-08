@@ -34,7 +34,6 @@ import { primeAuth } from './src/lib/auth'
 import { AppTab, resolveBack } from './src/lib/back'
 import { ThemeProvider, useTheme } from './src/lib/theme'
 import TabBar from './src/components/TabBar'
-import { countDue } from '../src/shared/review'
 
 function Main(): React.JSX.Element {
   const [tab, setTab] = useState<AppTab>('watch')
@@ -56,9 +55,6 @@ function Main(): React.JSX.Element {
   const onFullscreenChange = useCallback((fs: boolean): void => {
     webFullscreen.current = fs
   }, [])
-  // 学习角标：到期词数，每分钟按当前时间重算
-  const [now, setNow] = useState(() => Date.now())
-  const studyBadge = countDue(vocab, now)
 
   const reloadVocab = useCallback((): void => {
     vocabList()
@@ -87,11 +83,6 @@ function Main(): React.JSX.Element {
     void primeAuth()
   }, [])
 
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000)
-    return () => clearInterval(timer)
-  }, [])
-
   // 安卓返回键：退出网页全屏 → 网页后退 → 其他标签回观看页 → 交给系统（退到后台）；打开着的 Modal 自己处理
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -115,7 +106,7 @@ function Main(): React.JSX.Element {
   }, [tab])
 
   return (
-    <View style={[styles.app, { backgroundColor: colors.bg }, { paddingTop: insets.top }]}>
+    <View style={[styles.app, { backgroundColor: colors.bg }, { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]}>
       {/* 观看页保持挂载：切走再回来视频不中断 */}
       <View style={{ flex: 1, display: tab === 'watch' ? 'flex' : 'none' }}>
         <BrowseScreen
@@ -154,7 +145,7 @@ function Main(): React.JSX.Element {
       )}
       <TabBar
         active={tab}
-        studyBadge={studyBadge}
+        vocab={vocab}
         onChange={(next) => {
           if (next === 'curated') setHasVisitedCurated(true)
           setTab(next)
