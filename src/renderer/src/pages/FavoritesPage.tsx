@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { LayoutGrid, List, Mic, Pencil, Plus, Search, SearchX, Star, Trash2 } from 'lucide-react'
 import { api } from '../api'
 import { CefrLevel, CEFR_LEVELS, FAV_TAG_PRESETS, Favorite, Folder, ShadowingResult, ShadowingScript } from '../../../shared/types'
 import { relativeDate } from '../../../shared/card-format'
-import { cn } from '@renderer/lib/utils'
 import EditFavModal from '../components/EditFavModal'
 import PageShell from '../components/PageShell'
 import Pagination from '../components/Pagination'
 import { CreatorAvatar, VideoCard, VIDEO_GRID } from '../components/library/VideoCard'
 import { FilterChip } from '../components/library/chips'
+import { SideItem } from '../components/library/SideItem'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { IconButton } from '../components/ui/icon-button'
@@ -54,49 +54,6 @@ const LEVEL_FILTER_OPTIONS: { value: LevelFilter; label: string }[] = [
 ]
 
 const PAGE_SIZE = 24
-
-/** 左栏一行：选中 accent-soft 底 + 强调色文字，右侧计数 */
-function SideItem({
-  selected,
-  onClick,
-  title,
-  count,
-  children,
-  trailing
-}: {
-  selected: boolean
-  onClick: () => void
-  title?: string
-  count: number
-  children: ReactNode
-  trailing?: ReactNode
-}): JSX.Element {
-  return (
-    <div className="group/item relative">
-      <button
-        type="button"
-        title={title}
-        aria-pressed={selected}
-        onClick={onClick}
-        className={cn(
-          'flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-[13px] outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring/50',
-          selected ? 'bg-brand-soft font-medium text-brand' : 'text-fg-2 hover:bg-hover hover:text-fg',
-          trailing && 'pr-9'
-        )}
-      >
-        <span className="flex min-w-0 flex-1 items-center gap-2 truncate">{children}</span>
-        <span className={cn('shrink-0 text-xs tabular-nums', selected ? 'text-brand/80' : 'text-fg-3', trailing && 'group-hover/item:invisible')}>
-          {count}
-        </span>
-      </button>
-      {trailing && (
-        <div className="absolute top-1/2 right-1 hidden -translate-y-1/2 group-hover/item:block focus-within:block">
-          {trailing}
-        </div>
-      )}
-    </div>
-  )
-}
 
 export default function FavoritesPage(): JSX.Element {
   const navigate = useNavigate()
