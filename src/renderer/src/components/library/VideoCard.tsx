@@ -72,8 +72,10 @@ interface Props {
   menu?: CardMenuItem[]
 }
 
+// 不用 backdrop-filter：Electron 窗口最大化时，成批的 backdrop-filter 会让 Chromium 滚动后漏画
+// （拖滚动条时卡片整片空白闪烁、创作者横条滚动后不显示）。按钮用更实的底色，锁定卡直接模糊内容本身
 const CHIP =
-  'grid size-7 place-items-center rounded-full bg-black/55 text-white backdrop-blur-sm transition-opacity duration-150 outline-none hover:bg-black/70 focus-visible:ring-2 focus-visible:ring-ring/60 [&_svg]:size-4'
+  'grid size-7 place-items-center rounded-full bg-black/65 text-white transition-opacity duration-150 outline-none hover:bg-black/80 focus-visible:ring-2 focus-visible:ring-ring/60 [&_svg]:size-4'
 
 /** 片库视频卡片（精选 / 收藏共用）：缩略图 + 两行标题 + 头像名称日期；悬停出星标和"⋯" */
 export function VideoCard({
@@ -118,7 +120,8 @@ export function VideoCard({
       <div
         className={cn(
           'relative shrink-0 overflow-hidden bg-hover',
-          list ? 'aspect-video w-40 rounded-sm' : 'aspect-video w-full'
+          list ? 'aspect-video w-40 rounded-sm' : 'aspect-video w-full',
+          locked && 'blur-md'
         )}
       >
         <button
@@ -150,7 +153,13 @@ export function VideoCard({
         )}
       </div>
 
-      <div className={cn('flex min-w-0 flex-col gap-1.5', list ? 'flex-1 py-0.5 pr-16' : 'p-2.5 pb-3')}>
+      <div
+        className={cn(
+          'flex min-w-0 flex-col gap-1.5',
+          list ? 'flex-1 py-0.5 pr-16' : 'p-2.5 pb-3',
+          locked && 'blur-md'
+        )}
+      >
         <button
           type="button"
           onClick={onOpen}
@@ -180,7 +189,7 @@ export function VideoCard({
         <button
           type="button"
           onClick={onUnlock}
-          className="absolute inset-0 z-10 flex cursor-pointer flex-col items-center justify-center gap-2 bg-app/45 text-fg backdrop-blur-md outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+          className="absolute inset-0 z-10 flex cursor-pointer flex-col items-center justify-center gap-2 bg-app/45 text-fg outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
         >
           <Lock className="size-5" />
           <span className="rounded-full bg-brand px-3 py-1 text-xs font-medium text-white">开通会员解锁</span>
