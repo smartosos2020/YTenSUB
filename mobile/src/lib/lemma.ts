@@ -1,4 +1,12 @@
+/**
+ * 词形还原（词元化）：running→run、ran→run、geese→goose、better→good。
+ * 规则（还原顺序、任何输入都不抛异常）直接复用桌面端 src/shared/lemma.ts，两端对同一个词
+ * 得到同一个词元（生词按词元落库并经配对同步互通）。
+ * 本文件只保留手机端专属：词形库静态 import（Metro 打进主包，无需桌面那样懒加载）
+ * 与失败日志出口（App 启动时挂 BgPlayer.log，写进 logcat）。
+ */
 import lemmatizer from 'wink-lemmatizer'
+import { lemmatizeWith } from '../../../src/shared/lemma'
 
 // 词元化失败日志去重（同一词只报一次）
 const lemmatizeErrorLogged = new Set<string>()
@@ -9,28 +17,13 @@ export function setLemmatizeErrorSink(sink: (msg: string) => void): void {
   lemmatizeErrorSink = sink
 }
 
-/**
- * 与桌面端 src/renderer/src/lemma.ts 同源（MVP 先拷贝，后续抽公共包）。
- * 词形还原（词元化）：running→run、ran→run、geese→goose、better→good。
- * 还原顺序：动词 → 名词 → 形容词，都不变则原样返回（小写）。
- * 任何输入都不许抛异常：词元化只是高亮辅助，失败按原样返回。
- * 注：桌面 renderer 版另有 toKnownLemmas / findSavedByLemma 两个导出（服务桌面生词高亮），
- * 手机端无使用处，按最小化原则不拷贝。
- */
+function reportLemmaError(w: string): void {
+  if (lemmatizeErrorLogged.has(w)) return
+  lemmatizeErrorLogged.add(w)
+  lemmatizeErrorSink?.(`lemmatize 失败: ${JSON.stringify(w)}`)
+}
+
+/** 词元化；词形库出错时按小写原词返回（只是高亮辅助，绝不让渲染崩溃） */
 export function lemmatize(word: string): string {
-  const w = word.trim().toLowerCase()
-  if (!w) return w
-  try {
-    const v = lemmatizer.verb(w)
-    if (v !== w) return v
-    const n = lemmatizer.noun(w)
-    if (n !== w) return n
-    return lemmatizer.adjective(w)
-  } catch {
-    if (!lemmatizeErrorLogged.has(w)) {
-      lemmatizeErrorLogged.add(w)
-      lemmatizeErrorSink?.(`lemmatize 失败: ${JSON.stringify(w)}`)
-    }
-    return w
-  }
+  return lemmatizeWith(lemmatizer, word, reportLemmaError)
 }

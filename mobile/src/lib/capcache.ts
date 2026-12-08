@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { Cue } from './captions'
+import { Cue } from '../../../src/shared/captions'
 
 /**
  * 移动端字幕缓存（与桌面端 captions-cache 同思路）：

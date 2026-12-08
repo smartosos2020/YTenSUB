@@ -1,10 +1,15 @@
 /**
  * 注入 YouTube 页面的脚本（WebView 主世界）。
  *
- * 与桌面端同源思路：字幕轨地址走 innertube ANDROID 客户端接口（credentials:'omit'，
- * 不带 cookie 领到的地址未绑定会话，App 侧直接 fetch 才可用）。字幕正文不在页面里抓，
- * 只回传 baseUrl，由 RN 侧全局 fetch（无浏览器指纹、无 cookie）抓取正文。
+ * 视频信息/字幕轨地址的提取规则与桌面端共用 src/shared/extract.ts（innertube ANDROID
+ * 客户端接口，credentials:'omit'：不带 cookie 领到的地址未绑定会话，App 侧直接 fetch 才可用）。
+ * 字幕正文不在页面里抓，只回传 baseUrl，由 RN 侧全局 fetch（无浏览器指纹、无 cookie）抓取正文。
+ * 本文件只保留手机端专属：ReactNativeWebView 回传包装、进度探针、播放/暂停/画质控制等。
  */
+import { extractBody } from '../../../src/shared/extract'
+
+/** 提取主体：innertube 失败不用页面兜底，直接 ok:false 交给 BrowseScreen 重试 */
+const MOBILE_EXTRACT_BODY = extractBody({ pageFallback: false })
 
 /** 是否开发构建（node 单测环境没有 __DEV__ 全局） */
 const IS_DEV = typeof __DEV__ !== 'undefined' && __DEV__
@@ -71,52 +76,11 @@ export const PLAY_DIAG_SCRIPT = `(function(){
   })
 })()`
 
-/** 提取视频信息与字幕轨地址（结果经 postMessage 回传，包一层 Promise 接线） */
-const EXTRACT_BODY = `
-  var videoId = new URLSearchParams(location.search).get('v')
-    || ((location.pathname.match(/\\/shorts\\/([\\w-]+)/) || [])[1])
-  if (!videoId) return { ok: false, reason: 'no-video-id' }
-  var vd = null
-  var tracks = []
-  var apiError = null
-  try {
-    var res = await fetch('https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'omit',
-      body: JSON.stringify({
-        context: { client: { clientName: 'ANDROID', clientVersion: '20.10.38', androidSdkVersion: 34, hl: 'en' } },
-        videoId: videoId
-      })
-    })
-    var pr = await res.json()
-    vd = pr.videoDetails || null
-    tracks = ((pr.captions || {}).playerCaptionsTracklistRenderer || {}).captionTracks || []
-  } catch (e) {
-    apiError = String(e)
-  }
-  if (!vd) return { ok: false, reason: apiError || 'no-video-details' }
-  var ens = tracks.filter(function(t) { return (t.languageCode || '').toLowerCase().indexOf('en') === 0 })
-  var en = ens.find(function(t) { return t.kind !== 'asr' }) || ens[0] || null
-  var zhs = tracks.filter(function(t) { return (t.languageCode || '').toLowerCase().replace(/_/g, '-').indexOf('zh') === 0 })
-  var zhScore = function(t) { return (t.kind === 'asr' ? 0 : 10) + (/hans|cn|sg/i.test(t.languageCode || '') ? 2 : 0) }
-  var zh = zhs.slice().sort(function(a, b) { return zhScore(b) - zhScore(a) })[0] || null
-  return {
-    ok: true,
-    videoId: vd.videoId || videoId,
-    title: vd.title || '',
-    channel: vd.author || '',
-    hasCaptions: !!en,
-    enBaseUrl: (en && en.baseUrl) || null,
-    zhBaseUrl: (zh && zh.baseUrl) || null
-  }
-`
-
-/** 包装成可注入形态：执行 EXTRACT_BODY 并 postMessage 回传 { kind:'extract', payload } */
+/** 包装成可注入形态：执行共享提取主体并 postMessage 回传 { kind:'extract', requestId, payload } */
 export function extractScript(requestId: number): string {
   return `(async function() {
   try {
-    var payload = await (async function() { ${EXTRACT_BODY} })()
+    var payload = await (async function() { ${MOBILE_EXTRACT_BODY} })()
     window.ReactNativeWebView.postMessage(JSON.stringify({ kind: 'extract', requestId: ${JSON.stringify(requestId)}, payload: payload }))
   } catch (e) {
     window.ReactNativeWebView.postMessage(JSON.stringify({ kind: 'extract', requestId: ${JSON.stringify(requestId)}, payload: { ok: false, reason: String(e) } }))

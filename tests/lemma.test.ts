@@ -1,5 +1,6 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { findSavedByLemma, isLemmatizerReady, lemmatize, loadLemmatizer, toKnownLemmas } from '../src/renderer/src/lemma'
+import { cleanWord, Lemmatizer, lemmatizeWith } from '../src/shared/lemma'
 import { VocabItem } from '../src/shared/types'
 
 function vocab(text: string, reviewLevel?: number): VocabItem {
@@ -71,5 +72,41 @@ describe('findSavedByLemma 已收藏判断', () => {
     const list = [vocab('run')]
     expect(findSavedByLemma(list, 'running')?.text).toBe('run')
     expect(findSavedByLemma(list, 'apple')).toBeNull()
+  })
+})
+
+describe('共享词元化规则 lemmatizeWith（桌面/手机共用）', () => {
+  const fake = (map: Partial<Record<'verb' | 'noun' | 'adjective', Record<string, string>>>): Lemmatizer => ({
+    verb: (w) => map.verb?.[w] ?? w,
+    noun: (w) => map.noun?.[w] ?? w,
+    adjective: (w) => map.adjective?.[w] ?? w
+  })
+
+  it('还原顺序：动词 → 名词 → 形容词，先变者胜出', () => {
+    const impl = fake({ verb: { leaves: 'leave' }, noun: { leaves: 'leaf', geese: 'goose' }, adjective: { better: 'good' } })
+    expect(lemmatizeWith(impl, ' Leaves ')).toBe('leave')
+    expect(lemmatizeWith(impl, 'geese')).toBe('goose')
+    expect(lemmatizeWith(impl, 'better')).toBe('good')
+    expect(lemmatizeWith(impl, 'Apple')).toBe('apple')
+    expect(lemmatizeWith(impl, '   ')).toBe('')
+  })
+
+  it('词形库抛异常时不外抛：返回小写原词并回调 onError', () => {
+    const boom = (): string => {
+      throw new Error('boom')
+    }
+    const onError = vi.fn()
+    expect(lemmatizeWith({ verb: boom, noun: boom, adjective: boom }, ' ThrowMe ', onError)).toBe('throwme')
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError.mock.calls[0][0]).toBe('throwme')
+    expect(() => lemmatizeWith({ verb: boom, noun: boom, adjective: boom }, 'x')).not.toThrow()
+  })
+
+  it('cleanWord 去首尾标点，保留字母/数字/撇号', () => {
+    expect(cleanWord('"Hello,')).toBe('Hello')
+    expect(cleanWord("don't!")).toBe("don't")
+    expect(cleanWord('(résumé)')).toBe('résumé')
+    expect(cleanWord('...')).toBe('')
+    expect(cleanWord('42%')).toBe('42')
   })
 })

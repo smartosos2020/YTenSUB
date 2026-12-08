@@ -15,9 +15,8 @@ import { __resetAsyncStorage } from './mocks/async-storage'
 import { __fs } from './mocks/file-system'
 import { __resetDocstoreForTests } from '../src/lib/docstore'
 
-// mergeVocab 是纯函数，规则与桌面端 src/main/sync.ts 的同名函数一致
-//（逐行比对相同：按词去重，掌握等级取高，其余字段取 addedAt 较新者，
-//  reviewDue 跟随等级来源方）。根仓库 tests/ 没有对应测试，以下为新增。
+// mergeVocab 来自共享的 src/shared/sync-merge.ts（两端同一实现，经 src/lib/storage.ts 再导出）：
+// 按词去重，掌握等级取高，其余字段取 addedAt 较新者，reviewDue 跟随等级来源方。
 
 function vocab(text: string, addedAt: number, reviewLevel?: number, reviewDue?: number): VocabItem {
   return {

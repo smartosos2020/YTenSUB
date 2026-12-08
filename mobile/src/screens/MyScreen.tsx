@@ -25,7 +25,7 @@ import {
 } from '../lib/auth'
 import { isPaidPlan, loadEntitlementCache, sessionPlan } from '../lib/entitlement'
 import { ThemeColors, useTheme } from '../lib/theme'
-import { estimateLevelFromAnswers, LevelAnswer, LEVEL_TEST_WORDS } from '../lib/level-test'
+import { estimateLevelFromAnswers, LevelAnswer, LEVEL_TEST_WORDS } from '../../../src/shared/level-test'
 import { RefreshIcon } from '../components/icons'
 
 /** 档位显示名 */

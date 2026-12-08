@@ -1,27 +1,20 @@
 /**
- * 精选推荐的用户反馈（⑨）：与桌面端 src/shared/curated-feedback.ts 同源（同步拷贝）。
- * 不感兴趣（视频隐藏/频道沉底）、已看完（沉底）。
- * 反馈存本地（桌面主库 / 手机 AsyncStorage），不上云。
- * 下半部分是手机端新增：AsyncStorage 持久化。
+ * 精选推荐的用户反馈（⑨）：不感兴趣（视频隐藏/频道沉底）、已看完（沉底）。
+ * 清洗与标记规则直接复用桌面端 src/shared/curated-feedback.ts，
+ * 本文件只保留手机端新增：AsyncStorage 持久化（反馈存本地，不上云）。
  */
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import {
-  emptyFeedback,
-  normalizeFeedback,
-  markNotInterestedVideo,
-  markNotInterestedChannel,
-  markWatched
-} from '../../../src/shared/curated-feedback'
+import { emptyFeedback, normalizeFeedback } from '../../../src/shared/curated-feedback'
 import type { CuratedFeedback } from '../../../src/shared/curated-feedback'
 
 export {
   emptyFeedback,
-  normalizeFeedback,
-  markNotInterestedVideo,
   markNotInterestedChannel,
-  markWatched
-}
-export type { CuratedFeedback }
+  markNotInterestedVideo,
+  markWatched,
+  normalizeFeedback
+} from '../../../src/shared/curated-feedback'
+export type { CuratedFeedback } from '../../../src/shared/curated-feedback'
 
 /* ---------- 以下为手机端新增 ---------- */
 

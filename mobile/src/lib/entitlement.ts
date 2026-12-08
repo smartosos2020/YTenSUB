@@ -1,39 +1,19 @@
 /**
- * 权益本地缓存与离线宽限（D5）：与桌面端 src/shared/entitlement.ts 同源（同步拷贝）。
- * 在线时以服务端 /me/entitlement 为准；网络失败时，verifiedAt 距现在不超过
- * graceDays 天就信任缓存档位，超过则回落 free（fail closed）。
- * 下半部分是手机端新增：AsyncStorage 持久化。
+ * 权益本地缓存与离线宽限（D5）。
+ * 判定规则（宽限期、付费档必须有会话等）直接复用桌面端 src/shared/entitlement.ts，
+ * 本文件只保留手机端新增：AsyncStorage 持久化。
  */
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import type { Entitlement, Plan } from './auth'
+import type { CachedEntitlement } from '../../../src/shared/entitlement'
 
-export interface CachedEntitlement extends Entitlement {
-  /** 最近一次成功向服务端求证的时间（ms） */
-  verifiedAt: number
-}
-
-/** 免费用户每天可看的精选部数（按 rankCurated 排序取前 N） */
-export const FREE_DAILY_QUOTA = 3
-
-export function cacheEntitlement(e: Entitlement, now: number): CachedEntitlement {
-  return { ...e, verifiedAt: now }
-}
-
-/** 当前可用档位：无缓存/超宽限期 → free */
-export function effectiveCachedPlan(cache: CachedEntitlement | null, now: number): Plan {
-  if (!cache || cache.plan === 'free') return 'free'
-  if (now - cache.verifiedAt > cache.graceDays * 86_400_000) return 'free'
-  return cache.plan
-}
-
-export function isPaidPlan(plan: Plan): boolean {
-  return plan !== 'free'
-}
-
-/** 付费档必须有登录会话：登出后宽限期内的旧缓存也一律按 free */
-export function sessionPlan(hasSession: boolean, cache: CachedEntitlement | null, now: number): Plan {
-  return hasSession ? effectiveCachedPlan(cache, now) : 'free'
-}
+export {
+  cacheEntitlement,
+  effectiveCachedPlan,
+  FREE_DAILY_QUOTA,
+  isPaidPlan,
+  sessionPlan
+} from '../../../src/shared/entitlement'
+export type { CachedEntitlement } from '../../../src/shared/entitlement'
 
 /* ---------- 以下为手机端新增 ---------- */
 

@@ -4,9 +4,9 @@ import { WebView, WebViewMessageEvent } from 'react-native-webview'
 import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes'
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake'
 import Svg, { Polygon, Polyline } from 'react-native-svg'
-import CaptionList, { alignZh } from '../components/CaptionList'
+import CaptionList from '../components/CaptionList'
 import TranslateSheet from '../components/TranslateSheet'
-import { Cue, findActiveCueIndex, parseCaptionText } from '../lib/captions'
+import { alignCuesToEn, Cue, findActiveCueIndex, parseCaptionText } from '../../../src/shared/captions'
 import { extractScript, PAUSE_SCRIPT, PLAY_DIAG_SCRIPT, PLAY_SCRIPT, PROBE_SCRIPT, QUALITY_LOW_SCRIPT, QUALITY_RESTORE_SCRIPT, seekScript, VISIBILITY_SPOOF } from '../lib/extract'
 import { fetchProCues, getSession } from '../lib/auth'
 import { loadAvailableCaptions } from '../../../src/shared/caption-loader'
@@ -347,7 +347,7 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
     const en = parseCaptionText(enText)
     const zh = parseCaptionText(zhText)
     setCues(en)
-    setZhLines(en.length && zh.length ? alignZh(en, zh) : null)
+    setZhLines(en.length && zh.length ? alignCuesToEn(en, zh) : null)
     setVideoTitle(p.title ?? '')
     setVideoChannel(p.channel ?? '')
     BgPlayer.log(`captions live result=${en.length} video=${p.videoId}`)
@@ -419,7 +419,7 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
             if (!isCurrent()) return
             if (hit) {
               setCues(hit.en)
-              setZhLines(hit.en.length && hit.zh?.length ? alignZh(hit.en, hit.zh) : null)
+              setZhLines(hit.en.length && hit.zh?.length ? alignCuesToEn(hit.en, hit.zh) : null)
               setVideoTitle(hit.title)
             } else {
               requestLiveCaptions(job)

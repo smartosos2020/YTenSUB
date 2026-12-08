@@ -2,17 +2,13 @@ import { formatSubtitleGloss } from '../../../src/shared/subtitle-gloss'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FlatList, ListRenderItemInfo, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import * as Speech from 'expo-speech'
-import { Cue, findActiveCueIndex } from '../lib/captions'
+import { Cue } from '../../../src/shared/captions'
+import { cleanWord } from '../../../src/shared/lemma'
 import { lemmatize } from '../lib/lemma'
 import { translate, TranslateResult, wordTierTag } from '../lib/translate'
 import { storageErrorMessage, VocabItem, vocabAdd, vocabRemove } from '../lib/storage'
 import { ThemeColors, useTheme } from '../lib/theme'
 import { VolumeIcon, XIcon } from './icons'
-
-/** 去掉单词首尾标点，保留字母/数字/撇号（与桌面端 cleanWord 同规则） */
-export function cleanWord(w: string): string {
-  return w.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, '')
-}
 
 /** 一句字幕预切好的片段：空白/标点原样输出，单词带词元（每条 cue 只算一次） */
 export interface CueToken {
@@ -28,26 +24,6 @@ export function tokenizeCue(text: string): CueToken[] {
     const word = cleanWord(part)
     if (!word) return { part }
     return { part, word, lemma: lemmatize(word), wordEnd: part.indexOf(word) + word.length }
-  })
-}
-
-/** 中文字幕按时间轴对齐到英文字幕：取英文 cue 中点落在哪条中文 cue 里 */
-export function alignZh(enCues: Cue[], zhCues: Cue[]): (string | null)[] {
-  return enCues.map((en) => {
-    const mid = en.start + en.dur / 2
-    const zi = findActiveCueIndex(zhCues, mid)
-    // findActiveCueIndex 有 5 秒过期窗口，对齐时放宽：找最近的中文字幕
-    if (zi >= 0) return zhCues[zi].text
-    let best: number | null = null
-    let bestDist = 1.5
-    zhCues.forEach((z, i) => {
-      const dist = Math.abs(z.start + z.dur / 2 - mid)
-      if (dist < bestDist) {
-        bestDist = dist
-        best = i
-      }
-    })
-    return best !== null ? zhCues[best].text : null
   })
 }
 

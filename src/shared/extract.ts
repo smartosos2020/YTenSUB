@@ -1,21 +1,48 @@
 import { INNERTUBE_ANDROID_CLIENT_VERSION, INNERTUBE_KEY } from './innertube'
 
 /**
- * 在 YouTube 页面主世界执行的提取脚本（通过 webview.executeJavaScript）。
+ * 在 YouTube 页面主世界执行的提取脚本：桌面端经 webview.executeJavaScript 直接执行
+ * EXTRACT_SCRIPT 取返回值；手机端（mobile/src/lib/extract.ts）把同一段 extractBody
+ * 包一层 ReactNativeWebView.postMessage 回传。两端共用这一份提取规则。
  *
  * 视频信息和字幕轨地址统一走 innertube ANDROID 客户端接口：
  * 页面 ytInitialPlayerResponse 里的 timedtext baseUrl 需要 PO token，
  * 直接 fetch 会返回空响应，因此不再使用页面内的字幕轨地址。
- * 页面 player response 仅作为视频信息的兜底。
+ * 页面 player response 仅作为视频信息的兜底（pageFallback）。
  *
  * 字幕正文不在这里抓（2026-08 实测）：guest 浏览器上下文不带 cookie 请求 timedtext
- * 会被 YouTube 拖进慢车道（35s+），主进程 net.fetch 无浏览器指纹只需亚秒。
- * 所以这里只返回 baseUrl，正文由渲染进程经 IPC 交给主进程抓取。
+ * 会被 YouTube 拖进慢车道（35s+），无浏览器指纹的原生请求只需亚秒。
+ * 所以这里只返回 baseUrl，正文由桌面主进程 / 手机 RN 侧抓取。
  *
  * 注意：innertube 请求必须 credentials:'omit'——带登录 cookie 领到的 baseUrl
- * 与会话绑定，主进程（无 cookie）再抓会 502。
+ * 与会话绑定，无 cookie 的原生请求再抓会 502。
  */
-export const EXTRACT_SCRIPT = `(async () => {
+
+export interface ExtractBodyOptions {
+  /**
+   * innertube 请求失败时，是否用页面 window.ytInitialPlayerResponse 兜底视频信息
+   * （只有标题/频道等，没有字幕轨）。桌面端开启；手机端关闭，失败直接 ok:false 交给重试。
+   */
+  pageFallback: boolean
+}
+
+/** innertube 失败时的页面兜底（仅视频信息与分类） */
+const PAGE_FALLBACK = `
+  if (!vd) {
+    const pr2 = window.ytInitialPlayerResponse
+    if (pr2 && pr2.videoDetails) vd = pr2.videoDetails
+    if (pr2 && pr2.microformat && !ytCategory) {
+      ytCategory = (pr2.microformat.playerMicroformatRenderer || {}).category || ''
+    }
+  }`
+
+/**
+ * 提取主体：一段 async 函数体（含 await / return），返回
+ * { ok, videoId, title, channel, duration, channelAvatar, ytCategory, hasCaptions, enBaseUrl, zhBaseUrl }
+ * 或 { ok: false, reason }。只用 ES2017 语法与浏览器标准 API，Electron guest 与 Android WebView 都能跑。
+ */
+export function extractBody({ pageFallback }: ExtractBodyOptions): string {
+  return `
   const videoId = new URLSearchParams(location.search).get('v')
     || ((location.pathname.match(/\\/shorts\\/([\\w-]+)/) || [])[1])
   if (!videoId) return { ok: false, reason: 'no-video-id' }
@@ -40,14 +67,7 @@ export const EXTRACT_SCRIPT = `(async () => {
     ytCategory = ((pr.microformat || {}).playerMicroformatRenderer || {}).category || ''
   } catch (e) {
     apiError = String(e)
-  }
-  if (!vd) {
-    const pr2 = window.ytInitialPlayerResponse
-    if (pr2 && pr2.videoDetails) vd = pr2.videoDetails
-    if (pr2 && pr2.microformat && !ytCategory) {
-      ytCategory = (pr2.microformat.playerMicroformatRenderer || {}).category || ''
-    }
-  }
+  }${pageFallback ? PAGE_FALLBACK : ''}
   if (!vd) return { ok: false, reason: apiError || 'no-video-details', title: document.title }
   // 频道头像：player response 里没有，从页面 DOM 抓（所有者栏的头像 img）
   var avatarEl = document.querySelector('ytd-video-owner-renderer #avatar img')
@@ -73,4 +93,8 @@ export const EXTRACT_SCRIPT = `(async () => {
     enBaseUrl: (en && en.baseUrl) || null,
     zhBaseUrl: (zh && zh.baseUrl) || null
   }
-})()`
+`
+}
+
+/** 桌面端：executeJavaScript 的返回值即提取结果（含页面兜底） */
+export const EXTRACT_SCRIPT = `(async () => {${extractBody({ pageFallback: true })}})()`

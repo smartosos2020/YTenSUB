@@ -1,6 +1,6 @@
 /**
  * 账号/权益 API 客户端（对应 server/ 的 Workers 接口）。
- * 桌面渲染进程与手机端共用同一契约；手机端若不便引用本目录，可在 mobile/src/lib/ 放同步拷贝。
+ * 桌面渲染进程与手机端共用同一实现（mobile/src/lib/auth.ts 直接 import 本文件，只在那里补手机端持久化；不要再拷贝）。
  */
 
 export type Plan = 'free' | 'pro' | 'pro_plus'

@@ -1,3 +1,7 @@
+/**
+ * 字幕解析与时间轴工具（纯函数）：YouTube timedtext（json3 / srv XML）、本地 SRT/VTT/ASS、
+ * 当前句定位、双语 SRT 导出。桌面端与手机端共用的唯一实现（手机端直接 import 本文件）。
+ */
 export interface Cue {
   start: number
   dur: number
@@ -225,26 +229,94 @@ export function toBilingualSrt(cues: Cue[], zhLines: (string | null)[] | null): 
   )
 }
 
+/** 时长缺失的 cue 参与对齐时按 0.4s 计，避免零长区间永远不相交 */
+const ALIGN_MIN_DUR = 0.4
+/** 中文行与任何英文行都不重叠时，最多挂到间隔这么多秒以内的最近英文行（两轨独立打轴的小偏差） */
+const ALIGN_NEAR_GAP = 1.5
+
+interface AlignSpan {
+  s: number
+  e: number
+  /** 在原数组中的下标 */
+  i: number
+}
+
+interface AlignIndex {
+  /** 按 start 升序 */
+  spans: AlignSpan[]
+  starts: number[]
+  /** 最长区间长度：用来界定可能与某区间重叠的候选窗口 */
+  maxLen: number
+}
+
+function alignIndex(cues: Cue[]): AlignIndex {
+  const spans = cues
+    .map((c, i) => ({ s: c.start, e: c.start + Math.max(c.dur, ALIGN_MIN_DUR), i }))
+    .sort((a, b) => a.s - b.s || a.i - b.i)
+  let maxLen = 0
+  for (const x of spans) maxLen = Math.max(maxLen, x.e - x.s)
+  return { spans, starts: spans.map((x) => x.s), maxLen }
+}
+
+/** 第一个 start >= t 的下标 */
+function lowerBound(starts: number[], t: number): number {
+  let lo = 0
+  let hi = starts.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (starts[mid] < t) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
 /**
- * 把中文字幕按时间重叠对齐到英文字幕：对每条英文 cue，收集与其时间区间
- * 相交的中文 cue 文本并顺序拼接，结果与 enCues 等长对齐，无重叠为 null。
- * 时长缺失的 cue 按 0.4s 计，避免零长区间永远不相交。
+ * 在 idx 中找与 [s, e) 重合度最高的一条（交并比，并列取更早的）；都不重叠时，
+ * 取间隔不超过 maxGap 的最近一条，否则 null。
+ * 用交并比而不是重叠长度：滚动字幕里前一行常常一直延续到后一行结束，后一行的中文
+ * 与两行的重叠长度相同，只有交并比能认出时间轴完全一致的那一行。
+ */
+function bestOverlap(idx: AlignIndex, s: number, e: number, maxGap: number): AlignSpan | null {
+  const from = lowerBound(idx.starts, s - idx.maxLen - maxGap)
+  const to = lowerBound(idx.starts, e + maxGap)
+  let best: AlignSpan | null = null
+  // 重叠时为交并比 (0, 1]；不重叠时为负的间隔
+  let bestScore = -Infinity
+  for (let k = from; k < to; k++) {
+    const x = idx.spans[k]
+    const overlap = Math.min(x.e, e) - Math.max(x.s, s)
+    const score = overlap > 0 ? overlap / (Math.max(x.e, e) - Math.min(x.s, s)) : overlap
+    if (score > bestScore) {
+      best = x
+      bestScore = score
+    }
+  }
+  if (!best) return null
+  if (bestScore > 0) return best
+  return maxGap > 0 && bestScore >= -maxGap ? best : null
+}
+
+/**
+ * 把中文字幕按时间轴对齐到英文字幕，结果与 enCues 等长，没有对应中文为 null。桌面端与手机端共用。
+ * ① 每条中文只挂到与它时间重合度（交并比）最高的那一行英文（都不重叠时挂到 1.5s 内最近的一行），
+ *    一行英文挂了多条中文就按时间顺序空格拼接——YouTube 自动字幕相邻行时长互相重叠，
+ *    按重合度分配才能一一对应，不会把下一句的中文重复挂到上一行；
+ * ② 一句中文横跨多行英文时，没分到中文的那几行借用与它重合度最高的中文，避免空行。
+ * 时长缺失的 cue 按 0.4s 计。
  */
 export function alignCuesToEn(enCues: Cue[], zhCues: Cue[]): (string | null)[] {
-  const zs = zhCues.map((c) => ({
-    s: c.start,
-    e: c.start + Math.max(c.dur, 0.4),
-    text: c.text
-  }))
-  return enCues.map((en) => {
-    const s = en.start
-    const e = en.start + Math.max(en.dur, 0.4)
-    const parts: string[] = []
-    for (const z of zs) {
-      if (z.e <= s) continue
-      if (z.s >= e) break // 中文字幕按 start 升序，之后的不会再相交
-      parts.push(z.text)
-    }
-    return parts.length ? parts.join(' ') : null
+  if (enCues.length === 0) return []
+  if (zhCues.length === 0) return enCues.map(() => null)
+  const en = alignIndex(enCues)
+  const zh = alignIndex(zhCues)
+  const assigned: string[][] = enCues.map(() => [])
+  for (const z of zh.spans) {
+    const hit = bestOverlap(en, z.s, z.e, ALIGN_NEAR_GAP)
+    if (hit) assigned[hit.i].push(zhCues[z.i].text)
+  }
+  return enCues.map((c, i) => {
+    if (assigned[i].length) return assigned[i].join(' ')
+    const hit = bestOverlap(zh, c.start, c.start + Math.max(c.dur, ALIGN_MIN_DUR), 0)
+    return hit ? zhCues[hit.i].text : null
   })
 }

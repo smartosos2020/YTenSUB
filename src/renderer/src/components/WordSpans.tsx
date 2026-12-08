@@ -1,10 +1,6 @@
 import { lemmatize, onLemmatizerReady, useLemmaVersion } from '../lemma'
+import { cleanWord } from '../../../shared/lemma'
 import { memo, useEffect, useRef } from 'react'
-
-/** 去掉单词首尾标点，保留字母/数字/撇号，方便词典命中 */
-export function cleanWord(w: string): string {
-  return w.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, '')
-}
 
 interface Token {
   /** 原始片段（含首尾标点或空白） */

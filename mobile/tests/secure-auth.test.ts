@@ -13,6 +13,7 @@ import {
   sessionGeneration,
   signIn,
   signOut,
+  type CuratedPrefs,
   type Entitlement
 } from '../src/lib/auth'
 import { loadEntitlementCache, sessionPlan, cacheEntitlement } from '../src/lib/entitlement'
@@ -131,5 +132,24 @@ describe('登出与迟到响应', () => {
     const cache = cacheEntitlement(ent, Date.now())
     expect(sessionPlan(true, cache, Date.now())).toBe('pro')
     expect(sessionPlan(false, cache, Date.now())).toBe('free')
+  })
+})
+
+describe('读回数据校验', () => {
+  it('会话：无数据 / 坏 JSON / 缺字段 → null', async () => {
+    expect(await loadSession()).toBeNull()
+    await AsyncStorage.setItem('ytensub:auth-v1', 'not json')
+    expect(await loadSession()).toBeNull()
+    await AsyncStorage.setItem('ytensub:auth-v1', JSON.stringify({ email: 1, token: 't' }))
+    expect(await loadSession()).toBeNull()
+  })
+
+  it('偏好缓存：保存后可读回；形状不符 → null', async () => {
+    expect(await loadPrefsCache()).toBeNull()
+    const p: CuratedPrefs = { curatedLevel: 'B1', curatedTags: ['科技'], updatedAt: 1 }
+    await savePrefsCache(p)
+    expect(await loadPrefsCache()).toEqual(p)
+    await AsyncStorage.setItem('ytensub:prefs-v1', JSON.stringify({ curatedTags: 'not-array', updatedAt: 1 }))
+    expect(await loadPrefsCache()).toBeNull()
   })
 })

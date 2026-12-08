@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cacheEntitlement, effectiveCachedPlan, isPaidPlan } from '../src/shared/entitlement'
+import { cacheEntitlement, effectiveCachedPlan, isPaidPlan, sessionPlan } from '../src/shared/entitlement'
 
 const NOW = 1_790_000_000_000
 
@@ -35,5 +35,16 @@ describe('isPaidPlan', () => {
     expect(isPaidPlan('free')).toBe(false)
     expect(isPaidPlan('pro')).toBe(true)
     expect(isPaidPlan('pro_plus')).toBe(true)
+  })
+})
+
+describe('sessionPlan', () => {
+  it('有会话时按缓存宽限判定', () => {
+    expect(sessionPlan(true, cache('pro', NOW - 3 * 86_400_000), NOW)).toBe('pro')
+    expect(sessionPlan(true, cache('pro', NOW - 8 * 86_400_000), NOW)).toBe('free')
+    expect(sessionPlan(true, null, NOW)).toBe('free')
+  })
+  it('无会话时宽限期内的付费缓存也按 free（防止换号/丢会话继承付费档）', () => {
+    expect(sessionPlan(false, cache('pro_plus', NOW), NOW)).toBe('free')
   })
 })
