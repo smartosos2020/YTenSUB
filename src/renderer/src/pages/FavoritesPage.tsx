@@ -279,7 +279,6 @@ export default function FavoritesPage(): JSX.Element {
 
   return (
     <PageShell
-      v2
       fill
       title={`收藏的视频（${favorites.length}）`}
       desc="按分类或创作者管理，支持难度（CEFR）与内容标签筛选；卡片「⋯」可跟读、编辑分类 / 难度 / 标签"

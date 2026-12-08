@@ -824,9 +824,9 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
   // 清空字幕与重置序号是两次渲染：中间那次不能把旧序号交给子组件
   const safeActiveIdx = activeIdx < cues.length ? activeIdx : -1
   return (
-    <div className="browse-page">
-      <div className="browse-body">
-        <div className="video-wrap">
+    <div className="browse-page flex h-full flex-col">
+      <div className="browse-body flex min-h-0 flex-1 [&.sidebar-resizing]:w-(--browse-body-width) [&.sidebar-resizing]:flex-auto">
+        <div className="video-wrap relative flex min-w-0 flex-1">
           {preloadPath && (
             <webview
               ref={(el) => {
@@ -834,7 +834,7 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
               }}
               src={src}
               preload={preloadPath}
-              className="webview"
+              className="webview min-w-0 flex-1"
             />
           )}
           <CaptionOverlay

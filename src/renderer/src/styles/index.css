@@ -1,17 +1,14 @@
 /* ============================================================
    渲染进程样式入口
-   层次由低到高：theme < base < mantine < legacy < components < utilities。
-   - 不引入 tailwindcss/preflight.css：旧页面依赖浏览器默认样式，全局重置会让它们走样。
-   - Mantine 与旧样式表放进较低的层，新组件的 Tailwind 工具类总能覆盖它们。
+   层次由低到高：theme < base < components < utilities。
+   - 不引入 tailwindcss/preflight.css，用下面 base 层的最小重置（不改标题字号、图片显示方式等）。
    - 工具类只扫描渲染进程源码：source("../") = src/renderer/src（默认会从 Vite 根 src/renderer 起扫）。
    ============================================================ */
-@layer theme, base, mantine, legacy, components, utilities;
+@layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities) source("../");
 @import "tw-animate-css";
 @import "@fontsource-variable/inter";
-@import "@mantine/core/styles.layer.css";
-@import "../styles.css" layer(legacy);
 
 /* 深色变体跟随应用主题（applyTheme 写的 <html data-theme>），而不是系统偏好 */
 @custom-variant dark (&:where([data-theme='night'], [data-theme='night'] *));
@@ -71,28 +68,73 @@
   --radius-xl: 24px;
 }
 
-/* 新界面的最小重置（代替 preflight，只作用于新外壳 .ui-v2 与 shadcn 组件 [data-slot]，旧页面不受影响）。
-   零特异性，任何工具类都能覆盖。 */
+/* 最小重置（代替 preflight）：零特异性，任何工具类都能覆盖 */
 @layer base {
-  :where(.ui-v2, .ui-v2 *, [data-slot], [data-slot] *) {
+  *,
+  ::before,
+  ::after {
+    box-sizing: border-box;
     margin: 0;
     padding: 0;
     border: 0 solid var(--yt-line);
     outline-color: color-mix(in oklab, var(--yt-accent) 50%, transparent);
   }
-  :where(.ui-v2 *, [data-slot], [data-slot] *):where(button, input, select, textarea) {
+  :where(button, input, select, textarea) {
     font: inherit;
     color: inherit;
     background-color: transparent;
     border-radius: 0;
   }
-  /* 没有 preflight：去掉 UA 的链接下划线与链接色（零特异性，工具类仍可覆盖） */
-  :where(.ui-v2) :where(a) {
+  /* 去掉 UA 的链接下划线与链接色 */
+  :where(a) {
     color: inherit;
     text-decoration: none;
   }
-  /* 新界面的最外层（含挂到 body 下的浮层）用 Inter；内部元素继承，可用 font-mono 等工具类覆盖 */
-  :where(.ui-v2, [data-slot]):not(:where(.ui-v2 *, [data-slot] *)) {
+  /* 整个应用（含挂到 body 下的浮层）用 Inter；窗口本身不滚动，各页面内部滚动 */
+  body {
     font-family: var(--font-sans);
+    font-size: 14px;
+    background: var(--yt-bg);
+    color: var(--yt-fg);
+    overflow: hidden;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--yt-accent) 40%, transparent);
+  }
+  /* 滚动条：细、内缩悬浮（透明边框 + content-box），颜色随主题 */
+  ::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--yt-line-2);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--yt-fg-3);
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+}
+
+/* body 上的应用级状态类（由 hooks 切换） */
+@layer components {
+  /* 应用级全屏（useAppFullscreen）：隐藏标题栏、侧栏、右栏等外框，内容区顶到窗口上沿 */
+  body.el-app-fs [data-app-chrome] {
+    display: none !important;
+  }
+  body.el-app-fs .app-content {
+    border-top-width: 0;
+    border-top-left-radius: 0;
+  }
+  /* 右栏拖拽调宽期间（SidePane / useSidePanel）：全局光标与禁选文本 */
+  body.side-resizing {
+    cursor: col-resize;
+    user-select: none;
   }
 }

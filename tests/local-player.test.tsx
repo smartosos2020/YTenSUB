@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
-import { MantineProvider } from '@mantine/core'
 import { DEFAULT_SETTINGS } from '../src/shared/types'
 import type { LocalVideoFile } from '../src/shared/local-media'
 
@@ -47,7 +46,7 @@ afterEach(() => {
 })
 
 async function openPlayer() {
-  const view = render(<MantineProvider><TooltipProvider><LocalPage isActive /></TooltipProvider></MantineProvider>)
+  const view = render(<TooltipProvider><LocalPage isActive /></TooltipProvider>)
   await act(async () => {})
   await act(async () => { fireEvent.click(view.getByRole('button', { name: '打开视频' })) })
   fireEvent.click(view.getByRole('button', { name: /开始播放/ }))
@@ -180,7 +179,7 @@ describe('本地播放器交互', () => {
   })
 
   it('subtitle list prompts to open a video before one is opened', async () => {
-    const view = render(<MantineProvider><TooltipProvider><LocalPage isActive /></TooltipProvider></MantineProvider>)
+    const view = render(<TooltipProvider><LocalPage isActive /></TooltipProvider>)
     await act(async () => {})
     expect(view.getByText('打开一个视频，字幕会显示在这里')).toBeTruthy()
     expect(view.queryByText('该视频没有英文字幕')).toBeNull()
@@ -253,7 +252,7 @@ describe('本地播放器交互', () => {
   })
 
   it('没有打开视频时播放键不可用，Space 也不会把它切成"暂停"', async () => {
-    const view = render(<MantineProvider><TooltipProvider><LocalPage isActive /></TooltipProvider></MantineProvider>)
+    const view = render(<TooltipProvider><LocalPage isActive /></TooltipProvider>)
     await act(async () => {})
     expect((view.getByRole('button', { name: '播放' }) as HTMLButtonElement).disabled).toBe(true)
     fireEvent.keyDown(document.body, { key: ' ' })
@@ -277,12 +276,12 @@ describe('本地播放器交互', () => {
     await advance(300)
     expect(container.querySelector('.translate-popup')).toBeTruthy()
     fireEvent.mouseLeave(word)
-    rerender(<MantineProvider><TooltipProvider><LocalPage isActive={false} /></TooltipProvider></MantineProvider>)
+    rerender(<TooltipProvider><LocalPage isActive={false} /></TooltipProvider>)
     await advance(500)
     expect(play).not.toHaveBeenCalled()
     expect(video.paused).toBe(true)
     expect(container.querySelector('.translate-popup')).toBeNull()
-    rerender(<MantineProvider><TooltipProvider><LocalPage isActive /></TooltipProvider></MantineProvider>)
+    rerender(<TooltipProvider><LocalPage isActive /></TooltipProvider>)
     expect(container.querySelector('video')).toBe(video)
     expect(video.currentTime).toBe(123)
     expect(video.paused).toBe(true)
@@ -291,14 +290,14 @@ describe('本地播放器交互', () => {
   it('从下载任务打开指定视频，离开后返回不重置进度，也不自动搜索字幕', async () => {
     const picked = await apiMock.localPickVideo()
     const request = { downloadedVideo: picked, downloadRequest: 'download-1' }
-    const view = render(<MantineProvider><TooltipProvider><LocalPage isActive openRequest={request} /></TooltipProvider></MantineProvider>)
+    const view = render(<TooltipProvider><LocalPage isActive openRequest={request} /></TooltipProvider>)
     await act(async () => {})
     const video = view.container.querySelector('video')!
     expect(video.getAttribute('src')).toBe(picked.url)
     expect(apiMock.localSearchSubtitles).not.toHaveBeenCalled()
     video.currentTime = 42
-    view.rerender(<MantineProvider><TooltipProvider><LocalPage isActive={false} openRequest={request} /></TooltipProvider></MantineProvider>)
-    view.rerender(<MantineProvider><TooltipProvider><LocalPage isActive openRequest={{ ...request }} /></TooltipProvider></MantineProvider>)
+    view.rerender(<TooltipProvider><LocalPage isActive={false} openRequest={request} /></TooltipProvider>)
+    view.rerender(<TooltipProvider><LocalPage isActive openRequest={{ ...request }} /></TooltipProvider>)
     expect(video.currentTime).toBe(42)
   })
 
@@ -307,7 +306,7 @@ describe('本地播放器交互', () => {
     pause()
     fireEvent.click(video, { detail: 1, clientY: 200 })
     fireEvent.mouseEnter(word)
-    rerender(<MantineProvider><TooltipProvider><LocalPage isActive={false} /></TooltipProvider></MantineProvider>)
+    rerender(<TooltipProvider><LocalPage isActive={false} /></TooltipProvider>)
     await advance(500)
     expect(play).not.toHaveBeenCalled()
     expect(container.querySelector('.translate-popup')).toBeNull()

@@ -272,7 +272,7 @@ export default function ProfilePage(): JSX.Element {
   }
 
   return (
-    <PageShell v2 title="我的" desc="账号登录、会员权益与订阅管理">
+    <PageShell title="我的" desc="账号登录、会员权益与订阅管理">
       <div className="flex w-full max-w-[720px] flex-col gap-6">
         <Section title="账号" note="邮箱验证码登录，无需密码">
           {!auth ? (

@@ -232,7 +232,6 @@ export default function ResourcesPage({ isActive = true }: { isActive?: boolean 
 
   return (
     <PageShell
-      v2
       title="资源"
       desc="搜索视频资源，选择文件下载，完成后直接播放。"
       actions={

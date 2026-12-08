@@ -241,7 +241,6 @@ export default function VocabularyPage(): JSX.Element {
 
   return (
     <PageShell
-      v2
       title={`生词本（${all.length}）`}
       desc="收藏的生词与例句，支持 CSV 导出与间隔重复复习"
       actions={

@@ -290,7 +290,7 @@ export default function ReviewPage(): JSX.Element {
         : `今日进度 ${progress}% · 今天的到期词都复习完了`
 
   const shell = (children: React.ReactNode, actions?: React.ReactNode): JSX.Element => (
-    <PageShell v2 title={phase === 'practice' ? '复习 · 再来一轮' : '复习'} desc={desc} descActions={actions}>
+    <PageShell title={phase === 'practice' ? '复习 · 再来一轮' : '复习'} desc={desc} descActions={actions}>
       {children}
     </PageShell>
   )

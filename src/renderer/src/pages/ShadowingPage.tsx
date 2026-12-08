@@ -251,7 +251,7 @@ function ScriptList(): JSX.Element {
       .catch(() => setList([]))
   }, [])
   return (
-    <PageShell v2 title="跟读" desc="跟随提词器朗读练习；脚本在收藏页的视频卡片上生成">
+    <PageShell title="跟读" desc="跟随提词器朗读练习；脚本在收藏页的视频卡片上生成">
       {list === null ? (
         <div className="flex flex-col gap-2">
           {Array.from({ length: 5 }, (_, i) => (
@@ -463,7 +463,7 @@ function ShadowingPlayer({ videoId, fromList }: { videoId: string; fromList: boo
 
   if (!loaded) {
     return (
-      <PageShell v2 fill title="跟读" lead={backButton}>
+      <PageShell fill title="跟读" lead={backButton}>
         <div className="flex flex-col gap-3">
           {Array.from({ length: 6 }, (_, i) => (
             <Skeleton key={i} className="h-12 rounded-md" />
@@ -475,7 +475,7 @@ function ShadowingPlayer({ videoId, fromList }: { videoId: string; fromList: boo
 
   if (!script) {
     return (
-      <PageShell v2 title="跟读" desc='跟随提词器朗读练习；"原声"为 TTS 示范音' lead={backButton}>
+      <PageShell title="跟读" desc='跟随提词器朗读练习；"原声"为 TTS 示范音' lead={backButton}>
         <EmptyState
           icon={Mic}
           title="该视频还没有跟读脚本，请到收藏页点击卡片上的跟读按钮生成"
@@ -508,7 +508,6 @@ function ShadowingPlayer({ videoId, fromList }: { videoId: string; fromList: boo
 
   return (
     <PageShell
-      v2
       fill
       lead={backButton}
       title={script.title || '跟读练习'}

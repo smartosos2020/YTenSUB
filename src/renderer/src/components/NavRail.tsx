@@ -87,7 +87,7 @@ function VersionButton({
                 ? ({
                     '--pct': state === 'downloaded' ? 100 : pct,
                     backgroundImage:
-                      'linear-gradient(to right, var(--accent-dim) calc(var(--pct, 0) * 1%), transparent 0)'
+                      'linear-gradient(to right, color-mix(in oklab, var(--yt-accent) 35%, transparent) calc(var(--pct, 0) * 1%), transparent 0)'
                   } as CSSProperties)
                 : undefined
             }

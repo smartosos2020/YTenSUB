@@ -266,7 +266,7 @@ export default function TranslatePopup({
           )}
           <div className="mt-1 flex items-center gap-2">
             {saved || removed ? (
-              <span className="popup-saved flex-1 text-[13px] text-brand-text">
+              <span className="flex-1 text-[13px] text-brand-text">
                 {saved ? '已收入生词本' : '已移出生词本'}
               </span>
             ) : savedItem ? (

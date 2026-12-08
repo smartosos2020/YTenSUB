@@ -582,7 +582,7 @@ export default function SettingsPage(): JSX.Element {
 
   if (!settings) {
     return (
-      <PageShell v2 fill title="偏好设置" desc="配置外观主题、字幕排版、翻译管道与本地 LLM 大模型推理服务" descActions={saveBadge}>
+      <PageShell fill title="偏好设置" desc="配置外观主题、字幕排版、翻译管道与本地 LLM 大模型推理服务" descActions={saveBadge}>
         <SettingsSkeleton />
       </PageShell>
     )
@@ -713,7 +713,6 @@ export default function SettingsPage(): JSX.Element {
 
   return (
     <PageShell
-      v2
       fill
       title="偏好设置"
       desc="配置外观主题、字幕排版、翻译管道与本地 LLM 大模型推理服务"

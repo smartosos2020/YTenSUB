@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MantineProvider } from '@mantine/core'
 import { DEFAULT_SETTINGS } from '../src/shared/types'
 
 // api.ts 在模块加载时读取 window.api：必须先装好 mock 再动态 import App
@@ -85,7 +84,7 @@ if (!window.matchMedia) {
   })) as unknown as typeof window.matchMedia
 }
 
-// jsdom 没有 ResizeObserver（设置页的 Mantine SegmentedControl 需要）
+// jsdom 没有 ResizeObserver（Radix Slider / Switch 量尺寸用）
 if (!('ResizeObserver' in globalThis)) {
   ;(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
     observe(): void {}
@@ -111,7 +110,7 @@ afterEach(cleanup)
 
 describe('App 冒烟', () => {
   it('切换菜单只暂停本地视频，返回后保留同一个播放器、进度和字幕', async () => {
-    const view = render(<MantineProvider><App /></MantineProvider>)
+    const view = render(<App />)
     expect(view.getByRole('banner')).toBeTruthy()
     expect(view.getByRole('navigation', { name: '主菜单' })).toBeTruthy()
     await act(async () => { fireEvent.click(view.getByRole('link', { name: '本地' })) })
@@ -148,7 +147,7 @@ describe('App 冒烟', () => {
   })
 
   it('title-bar 右栏 toggles the local side panel', async () => {
-    const view = render(<MantineProvider><App /></MantineProvider>)
+    const view = render(<App />)
     await act(async () => { fireEvent.click(view.getByRole('link', { name: '本地' })) })
     await view.findByRole('button', { name: '打开视频' })
     const toggle = view.getByRole('button', { name: '右栏' })
@@ -160,7 +159,7 @@ describe('App 冒烟', () => {
   })
 
   it('离开浏览页后，隐藏的 BrowsePage 不再劫持全局快捷键与侧键导航', async () => {
-    const view = render(<MantineProvider><App /></MantineProvider>)
+    const view = render(<App />)
     await act(async () => { await Promise.resolve() })
     const webview = view.container.querySelector('webview') as unknown as HTMLElement & {
       executeJavaScript: ReturnType<typeof vi.fn>
@@ -197,7 +196,7 @@ describe('App 冒烟', () => {
   })
 
   it('观看页右栏有 字幕 / 本片生词 / 收藏夹 三个页签，各自显示空状态', async () => {
-    const view = render(<MantineProvider><App /></MantineProvider>)
+    const view = render(<App />)
     await act(async () => { await Promise.resolve() })
     const pane = within(view.getByRole('complementary', { name: '观看页右栏' }))
     expect(pane.getAllByRole('tab').map((t) => t.textContent)).toEqual(['字幕', '本片生词', '收藏夹'])
@@ -216,7 +215,7 @@ describe('App 冒烟', () => {
   })
 
   it('浏览页按 R 切换单句循环；焦点在地址栏时按 r 不触发', async () => {
-    const view = render(<MantineProvider><App /></MantineProvider>)
+    const view = render(<App />)
     await act(async () => { await Promise.resolve() })
     const loop = view.getByRole('button', { name: '单句循环当前字幕' })
     expect(loop.getAttribute('aria-pressed')).toBe('false')
@@ -234,7 +233,7 @@ describe('App 冒烟', () => {
   })
 
   it('浏览页播放键：页面里没有视频时保持"播放"，离开视频页回到"播放"', async () => {
-    const view = render(<MantineProvider><App /></MantineProvider>)
+    const view = render(<App />)
     await act(async () => { await Promise.resolve() })
     const webview = view.container.querySelector('webview') as unknown as HTMLElement & {
       executeJavaScript: ReturnType<typeof vi.fn>
@@ -267,7 +266,7 @@ describe('App 冒烟', () => {
     }
     apiMock.favList.mockImplementation(async () => [favA] as never[])
     try {
-      const view = render(<MantineProvider><App /></MantineProvider>)
+      const view = render(<App />)
       await act(async () => { await Promise.resolve() })
       const webview = view.container.querySelector('webview') as unknown as HTMLElement
       let currentUrl = 'https://www.youtube.com/'
@@ -308,7 +307,7 @@ describe('App 冒烟', () => {
   })
 
   it('在收藏页的地址栏输入关键词回车：切到浏览页并在原 webview 加载搜索页', async () => {
-    const view = render(<MantineProvider><App /></MantineProvider>)
+    const view = render(<App />)
     await act(async () => { await Promise.resolve() })
     const webview = view.container.querySelector('webview') as unknown as HTMLElement
     expect(webview).toBeTruthy()
@@ -339,7 +338,7 @@ describe('App 冒烟', () => {
   })
 
   it('不在浏览页时后退按钮不可用', async () => {
-    const view = render(<MantineProvider><App /></MantineProvider>)
+    const view = render(<App />)
     await act(async () => { await Promise.resolve() })
     expect((view.getByRole('button', { name: '后退' }) as HTMLButtonElement).disabled).toBe(false)
 
@@ -351,7 +350,7 @@ describe('App 冒烟', () => {
   it('设置页只回写变化的键：不覆盖别处改过的设置，文本框失焦才写盘', async () => {
     window.location.hash = '/settings'
     try {
-      const view = render(<MantineProvider><App /></MantineProvider>)
+      const view = render(<App />)
       const proxy = await view.findByPlaceholderText(/留空 = 直连/)
       await act(async () => { await Promise.resolve() })
       apiMock.settingsSet.mockClear()
@@ -389,7 +388,7 @@ describe('App 冒烟', () => {
   })
 
   it('空地址栏回车只切到浏览页，不加载任何网址', async () => {
-    const view = render(<MantineProvider><App /></MantineProvider>)
+    const view = render(<App />)
     await act(async () => { await Promise.resolve() })
     const webview = view.container.querySelector('webview') as unknown as HTMLElement
     const loadURL = vi.fn(async () => undefined)
@@ -420,7 +419,7 @@ describe('App 冒烟', () => {
         [{ translation: '', text: 'a' }, { translation: '', text: 'b', reviewDue: 0 }, { translation: '', text: 'c', reviewDue: Date.now() + 1e9 }] as never[]
     )
     try {
-      const view = render(<MantineProvider><App /></MantineProvider>)
+      const view = render(<App />)
       await act(async () => { await Promise.resolve() })
       expect(view.getByRole('link', { name: /复习/ }).textContent).toContain('2')
 
@@ -437,7 +436,7 @@ describe('App 冒烟', () => {
   })
 
   it('标题栏收起按钮让主菜单带 data-collapsed，且侧栏内没有第二个收起按钮', async () => {
-    const view = render(<MantineProvider><App /></MantineProvider>)
+    const view = render(<App />)
     await act(async () => { await Promise.resolve() })
     const nav = view.getByRole('navigation', { name: '主菜单' })
     expect(nav.getAttribute('data-collapsed')).not.toBe('true')
@@ -450,7 +449,7 @@ describe('App 冒烟', () => {
   it('版本按钮显示版本号；点击手动检查：已是最新、重复点击被忽略、3 秒后消隐', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      const view = render(<MantineProvider><App /></MantineProvider>)
+      const view = render(<App />)
       await act(async () => { await Promise.resolve() })
       const btn = view.getByRole('button', { name: 'v0.0.0-test' })
       let resolve: (v: 'latest') => void = () => {}
@@ -480,7 +479,7 @@ describe('App 冒烟', () => {
     apiMock.onUpdateProgress.mockImplementation(((cb: (p: number) => void) => { onProg = cb; return () => {} }) as never)
     apiMock.onUpdateDownloaded.mockImplementation(((cb: () => void) => { onDone = cb; return () => {} }) as never)
     try {
-      const view = render(<MantineProvider><App /></MantineProvider>)
+      const view = render(<App />)
       await act(async () => { await Promise.resolve() })
       await act(async () => { onAvail() })
       await act(async () => { onProg(40) })
@@ -512,7 +511,7 @@ describe('App 冒烟', () => {
       return () => {}
     }) as never)
     try {
-      const view = render(<MantineProvider><App /></MantineProvider>)
+      const view = render(<App />)
       await act(async () => { await Promise.resolve() })
       await act(async () => { onErr() })
       expect(view.getByRole('button', { name: 'v0.0.0-test' })).toBeTruthy()

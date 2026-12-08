@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState, type JSX } from 'react'
+import { Loader2 } from 'lucide-react'
 import { Toaster } from 'sonner'
 import { HashRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { api, SETTINGS_CHANGED_EVENT } from './api'
@@ -22,7 +23,12 @@ const ProfilePage = lazy(() => import('./pages/ProfilePage'))
 const LocalPage = lazy(() => import('./pages/LocalPage'))
 const ResourcesPage = lazy(() => import('./pages/ResourcesPage'))
 
-const PAGE_FALLBACK = <div className="page">加载中…</div>
+/** 页面块加载中：居中转圈（不出现裸的"加载中…"文字） */
+const PAGE_FALLBACK = (
+  <div className="ui-v2 flex min-h-0 flex-1 items-center justify-center bg-app text-fg-3">
+    <Loader2 className="size-5 animate-spin" aria-label="加载中" />
+  </div>
+)
 
 /**
  * Browse 页常驻挂载；本地页首次访问后保留播放器，离开时仅暂停。
@@ -47,26 +53,26 @@ function MainArea(): JSX.Element {
     if (onLocal) setHasVisitedLocal(true)
   }, [onLocal])
   return (
-    <main className="content">
-      <div className="browse-holder" style={{ display: onBrowse ? 'flex' : 'none' }}>
+    <main className="app-content flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-tl-[8px] border-t border-line bg-app">
+      <div className="browse-holder min-h-0 flex-1 flex-col" style={{ display: onBrowse ? 'flex' : 'none' }}>
         <BrowsePage isActive={onBrowse} />
       </div>
       {(hasVisitedCurated || onCurated) && (
-        <div className="curated-holder" style={{ display: onCurated ? 'flex' : 'none' }}>
+        <div className="curated-holder min-h-0 flex-1" style={{ display: onCurated ? 'flex' : 'none' }}>
           <Suspense fallback={PAGE_FALLBACK}>
             <CuratedPage isActive={onCurated} />
           </Suspense>
         </div>
       )}
       {(hasVisitedLocal || onLocal) && (
-        <div className="local-holder" style={{ display: onLocal ? 'flex' : 'none' }}>
+        <div className="local-holder min-h-0 flex-1" style={{ display: onLocal ? 'flex' : 'none' }}>
           <Suspense fallback={PAGE_FALLBACK}>
             <LocalPage isActive={onLocal} openRequest={location.state ?? undefined} />
           </Suspense>
         </div>
       )}
       {(hasVisitedResources || onResources) && (
-        <div className="resources-holder" style={{ display: onResources ? 'flex' : 'none' }}>
+        <div className="resources-holder min-h-0 min-w-0 flex-1" style={{ display: onResources ? 'flex' : 'none' }}>
           <Suspense fallback={PAGE_FALLBACK}>
             <ResourcesPage isActive={onResources} />
           </Suspense>
@@ -204,14 +210,14 @@ export default function App(): JSX.Element {
     <HashRouter>
       {/* 全应用共用一个 Tooltip 计时器：在相邻按钮间移动时提示无需再等待 */}
       <TooltipProvider delayDuration={300}>
-        <div className="app">
+        <div className="flex h-screen flex-col bg-app text-fg">
           <TitleBar
             showCaptions={showCaptions}
             onToggleCaptions={() => void api.settingsSet({ showCaptions: !showCaptions })}
             navCollapsed={collapsed}
             onToggleNav={toggleSidebar}
           />
-          <div className="app-body">
+          <div className="flex min-h-0 flex-1 bg-app">
             <NavRail
               dueCount={dueCount}
               collapsed={collapsed}

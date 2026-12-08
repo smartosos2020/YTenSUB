@@ -237,7 +237,6 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
 
   return (
     <PageShell
-      v2
       fill
       title="精选"
       desc="按你的水平和兴趣推荐；打开即进入完整学习功能"
