@@ -14,6 +14,9 @@ interface StoredVisual extends Omit<VocabVisualResult, 'imageDataUrl'> {
 interface VisualCacheEntry {
   visual?: StoredVisual
   rejected?: string[]
+  /** 无图记录：此时间之前不再搜索 */
+  retryAt?: number
+  /** 旧版本字段：把网络失败也记了 7 天，已不再读取，写入时清掉 */
   failedUntil?: number
   touchedAt: number
 }
@@ -47,8 +50,14 @@ interface VisualCandidate extends Omit<StoredVisual, 'fileName' | 'mime' | 'byte
 const CACHE_LIMIT_BYTES = 10 * 1024 * 1024
 const CACHE_ENTRY_LIMIT = 5000
 const CACHE_KEY_VERSION = 2
+/** 两个来源都确实没有可用图片：7 天内不再搜索 */
 const NEGATIVE_CACHE_MS = 7 * 86_400_000
+/** 搜索请求失败（超时 / 断网 / 非 2xx）：只冷却半小时，之后重新搜索 */
+const FAILURE_RETRY_MS = 30 * 60_000
 const MAX_IMAGE_BYTES = 1024 * 1024
+const FETCH_TIMEOUT_MS = 12_000
+/** Openverse 匿名搜索未命中其缓存时通常要 15s 左右才返回 */
+const OPENVERSE_TIMEOUT_MS = 20_000
 
 /**
  * 小型高频概念映射。命中后取 Noto Emoji SVG（通常 2~8KB）；未命中再搜索开放图库。
@@ -156,7 +165,7 @@ export class VocabVisuals {
     if (entry && !refresh) {
       const hit = this.readEntry(key, entry)
       if (hit) return hit
-      if (entry.failedUntil && entry.failedUntil > Date.now()) return null
+      if (entry.retryAt && entry.retryAt > Date.now()) return null
     }
 
     if (!entry) entry = { touchedAt: Date.now() }
@@ -164,7 +173,7 @@ export class VocabVisuals {
       entry.rejected = [...new Set([...(entry.rejected ?? []), sourceKey(entry.visual)])]
       this.removeFile(entry.visual)
       delete entry.visual
-      delete entry.failedUntil
+      delete entry.retryAt
     }
     const rejected = new Set(entry.rejected ?? [])
 
@@ -205,6 +214,7 @@ export class VocabVisuals {
     }
 
     const query = (await queryFactory())?.trim().slice(0, 120)
+    let searchFailed = false
     if (query) {
       const tryCandidates = async (candidates: VisualCandidate[]): Promise<VocabVisualResult | null> => {
         const ordered = candidates
@@ -215,6 +225,7 @@ export class VocabVisuals {
           if (!stored) continue
           entry.visual = stored
           entry.touchedAt = Date.now()
+          delete entry.retryAt
           delete entry.failedUntil
           this.entries.set(key, entry)
           this.evict()
@@ -223,13 +234,17 @@ export class VocabVisuals {
         }
         return null
       }
-      const openverseResult = await tryCandidates(await this.searchOpenverse(query))
+      // 两个来源同时搜：Openverse 冷查询要 15s 左右，不能让 Commons 排在它后面再等；候选仍以 Openverse 优先
+      const [openverse, commons] = await Promise.all([this.searchOpenverse(query), this.searchCommons(query)])
+      searchFailed = openverse === null || commons === null
+      const openverseResult = await tryCandidates(openverse ?? [])
       if (openverseResult) return openverseResult
-      const commonsResult = await tryCandidates(await this.searchCommons(query))
+      const commonsResult = await tryCandidates(commons ?? [])
       if (commonsResult) return commonsResult
     }
 
-    entry.failedUntil = Date.now() + NEGATIVE_CACHE_MS
+    entry.retryAt = Date.now() + (searchFailed ? FAILURE_RETRY_MS : NEGATIVE_CACHE_MS)
+    delete entry.failedUntil
     entry.touchedAt = Date.now()
     this.entries.set(key, entry)
     this.flush()
@@ -253,7 +268,8 @@ export class VocabVisuals {
     }
   }
 
-  private async searchOpenverse(query: string): Promise<VisualCandidate[]> {
+  /** 返回 null = 请求失败（稍后重试）；[] = 搜到了但没有可用图片 */
+  private async searchOpenverse(query: string): Promise<VisualCandidate[] | null> {
     const url = new URL('https://api.openverse.org/v1/images/')
     url.searchParams.set('q', query)
     url.searchParams.set('page_size', '12')
@@ -261,8 +277,8 @@ export class VocabVisuals {
     url.searchParams.set('license_type', 'commercial')
     url.searchParams.set('mature', 'false')
     try {
-      const response = await this.fetchWithTimeout(url.toString())
-      if (!response.ok) return []
+      const response = await this.fetchWithTimeout(url.toString(), {}, OPENVERSE_TIMEOUT_MS)
+      if (!response.ok) return null
       const body = (await response.json()) as { results?: OpenverseImage[] }
       const words = query.toLowerCase().split(/\s+/).filter((w) => w.length > 2)
       return (body.results ?? []).flatMap((image, index) => {
@@ -285,11 +301,12 @@ export class VocabVisuals {
         }]
       })
     } catch {
-      return []
+      return null
     }
   }
 
-  private async searchCommons(query: string): Promise<VisualCandidate[]> {
+  /** 返回 null = 请求失败（稍后重试）；[] = 搜到了但没有可用图片 */
+  private async searchCommons(query: string): Promise<VisualCandidate[] | null> {
     const url = new URL('https://commons.wikimedia.org/w/api.php')
     url.searchParams.set('action', 'query')
     url.searchParams.set('generator', 'search')
@@ -305,7 +322,7 @@ export class VocabVisuals {
       const response = await this.fetchWithTimeout(url.toString(), {
         headers: { 'Api-User-Agent': 'YTenSUB/0.1 (vocabulary visual aid)' }
       })
-      if (!response.ok) return []
+      if (!response.ok) return null
       const body = (await response.json()) as {
         query?: { pages?: Record<string, { pageid?: number; title?: string; imageinfo?: CommonsImageInfo[] }> }
       }
@@ -334,7 +351,7 @@ export class VocabVisuals {
         }]
       })
     } catch {
-      return []
+      return null
     }
   }
 
@@ -374,9 +391,9 @@ export class VocabVisuals {
     }
   }
 
-  private fetchWithTimeout(url: string, init: RequestInit = {}): Promise<Response> {
+  private fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = FETCH_TIMEOUT_MS): Promise<Response> {
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 12_000)
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
     timer.unref()
     return this.fetchFn(url, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer))
   }

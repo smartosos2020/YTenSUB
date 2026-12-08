@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { VocabVisuals, isLikelyConcreteNoun } from '../src/main/vocab-visuals'
 
 const dirs: string[] = []
@@ -67,6 +67,7 @@ describe('VocabVisuals', () => {
           ]
         })
       }
+      if (value.startsWith('https://commons.wikimedia.org/')) return Response.json({})
       if (value === 'https://img.test/good.jpg') {
         return new Response(new Uint8Array([1, 2, 3, 4]), {
           headers: { 'content-type': 'image/jpeg' }
@@ -82,7 +83,7 @@ describe('VocabVisuals', () => {
 
     expect(result).toMatchObject({ source: 'openverse', id: 'good', creator: 'Example Artist' })
     expect(result?.imageDataUrl).toBe('data:image/jpeg;base64,AQIDBA==')
-    expect(fetchFn).toHaveBeenCalledTimes(2)
+    expect(fetchFn.mock.calls.map(([url]) => String(url))).not.toContain('https://img.test/bad.jpg')
   })
 
   it('Openverse 没有结果时回退 Wikimedia Commons', async () => {
@@ -169,5 +170,115 @@ describe('VocabVisuals', () => {
     )
 
     expect(visuals.sizeBytes).toBe(4)
+  })
+
+  describe('网络慢或失败', () => {
+    const request = { text: 'umbrella', translation: 'n. 伞', sentence: '' }
+    const OPENVERSE_HIT = {
+      results: [{ id: 'ov1', title: 'Umbrella', thumbnail: 'https://img.test/ov1.jpg', license: 'cc0' }]
+    }
+    const COMMONS_HIT = {
+      query: {
+        pages: {
+          '7': {
+            pageid: 7,
+            title: 'File:Umbrella.jpg',
+            imageinfo: [{ thumburl: 'https://img.test/c7.jpg', extmetadata: { LicenseShortName: { value: 'CC0' } } }]
+          }
+        }
+      }
+    }
+    interface Route {
+      body?: unknown
+      status?: number
+      delayMs?: number
+      /** 模拟断网：fetch 直接 reject */
+      offline?: boolean
+    }
+    const isCommons = (url: unknown): boolean => String(url).startsWith('https://commons.wikimedia.org/')
+
+    function routed(routes: { openverse: Route; commons: Route }) {
+      return vi.fn((url: string | URL | Request, init?: RequestInit) => {
+        const value = String(url)
+        if (value.startsWith('https://img.test/')) {
+          return Promise.resolve(new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'image/jpeg' } }))
+        }
+        const route = value.startsWith('https://api.openverse.org/') ? routes.openverse : routes.commons
+        return new Promise<Response>((resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+          const respond = (): void => {
+            if (route.offline) reject(new TypeError('fetch failed'))
+            else resolve(Response.json(route.body ?? {}, { status: route.status ?? 200 }))
+          }
+          if (route.delayMs) setTimeout(respond, route.delayMs)
+          else respond()
+        })
+      })
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-12-08T12:00:00Z'))
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('Openverse 冷查询约 15 秒才返回：仍能等到，并优先采用 Openverse', async () => {
+      const visuals = cache(routed({ openverse: { body: OPENVERSE_HIT, delayMs: 15_000 }, commons: { body: COMMONS_HIT } }))
+      const pending = visuals.get(request, async () => 'umbrella')
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect((await pending)?.source).toBe('openverse')
+    })
+
+    it('Openverse 还没返回时 Commons 搜索已同时发出', async () => {
+      const fetchFn = routed({ openverse: { body: { results: [] }, delayMs: 15_000 }, commons: { body: COMMONS_HIT } })
+      const visuals = cache(fetchFn)
+      const pending = visuals.get(request, async () => 'umbrella')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(fetchFn.mock.calls.some(([url]) => isCommons(url))).toBe(true)
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect((await pending)?.source).toBe('wikimedia')
+    })
+
+    it('搜索请求失败（断网 / 5xx）只短暂记为无图：冷却期内不重搜，半小时后重新搜索', async () => {
+      const fetchFn = routed({ openverse: { offline: true }, commons: { status: 503 } })
+      const visuals = cache(fetchFn)
+      expect(await visuals.get(request, async () => 'umbrella')).toBeNull()
+      const calls = fetchFn.mock.calls.length
+      expect(await visuals.get(request, async () => 'umbrella')).toBeNull()
+      expect(fetchFn.mock.calls.length).toBe(calls)
+      vi.setSystemTime(Date.now() + 31 * 60_000)
+      await visuals.get(request, async () => 'umbrella')
+      expect(fetchFn.mock.calls.length).toBeGreaterThan(calls)
+    })
+
+    it('两个来源都确实没有结果：记 7 天无图，期间不再搜索', async () => {
+      const fetchFn = routed({ openverse: { body: { results: [] } }, commons: { body: {} } })
+      const visuals = cache(fetchFn)
+      expect(await visuals.get(request, async () => 'umbrella')).toBeNull()
+      const calls = fetchFn.mock.calls.length
+      vi.setSystemTime(Date.now() + 6 * 86_400_000)
+      expect(await visuals.get(request, async () => 'umbrella')).toBeNull()
+      expect(fetchFn.mock.calls.length).toBe(calls)
+    })
+
+    it('旧版本写下的 failedUntil 无图记录不再生效（旧版把网络失败也记了 7 天）', async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ytensub-visual-test-'))
+      dirs.push(dir)
+      const manifest = path.join(dir, 'manifest.json')
+      const images = path.join(dir, 'images')
+      await new VocabVisuals(manifest, images, routed({ openverse: { body: { results: [] } }, commons: { body: {} } }))
+        .get(request, async () => 'umbrella')
+      const raw = JSON.parse(fs.readFileSync(manifest, 'utf8')) as Record<string, Record<string, unknown>>
+      for (const entry of Object.values(raw)) {
+        delete entry.retryAt
+        entry.failedUntil = Date.now() + 7 * 86_400_000
+      }
+      fs.writeFileSync(manifest, JSON.stringify(raw))
+
+      const visuals = new VocabVisuals(manifest, images, routed({ openverse: { body: { results: [] } }, commons: { body: COMMONS_HIT } }))
+      expect((await visuals.get(request, async () => 'umbrella'))?.source).toBe('wikimedia')
+    })
   })
 })
