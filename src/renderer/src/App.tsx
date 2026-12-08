@@ -7,6 +7,7 @@ import { usePersistentState } from './hooks/usePersistentState'
 import BrowsePage from './pages/BrowsePage'
 import DownloadIcon from './components/icons/DownloadIcon'
 import TitleBar from './components/TitleBar'
+import { TooltipProvider } from './components/ui/tooltip'
 import SidebarToggleIcon from './components/SidebarToggleIcon'
 import PlayIcon from './components/icons/PlayIcon'
 import StarOutlineIcon from './components/icons/StarOutlineIcon'
@@ -205,72 +206,77 @@ export default function App(): JSX.Element {
 
   return (
     <HashRouter>
-      <div className="app">
-        <TitleBar
-          showCaptions={showCaptions}
-          onToggleCaptions={() => void api.settingsSet({ showCaptions: !showCaptions })}
-        />
-        <div className="app-body">
-          <div
-            className={collapsed ? 'sidebar-frame collapsed' : 'sidebar-frame'}
-            onTransitionEnd={finishSidebarResize}
-          >
-            <nav className="sidebar" aria-label="主菜单">
-              {NAV_ITEMS.map((item) => (
-                <Fragment key={item.to}>
-                  {item.dividerBefore && <hr className="sidebar-divider" />}
-                  <NavLink to={item.to} title={item.label}>
-                    <span className="nav-icon">{item.icon}</span>
-                    <span className="nav-label">{item.label}</span>
-                  </NavLink>
-                </Fragment>
-              ))}
-              <button
-                type="button"
-                className="sidebar-toggle"
-                aria-expanded={!collapsed}
-                aria-label={collapsed ? '展开菜单' : '收起菜单'}
-                title={collapsed ? '展开菜单' : '收起菜单'}
-                onClick={toggleSidebar}
-              >
-                <span className="nav-icon"><SidebarToggleIcon mirrored={collapsed} /></span>
-              </button>
-              <NavLink to="/settings" title="设置" aria-label="设置">
-                <span className="nav-icon"><GearIcon /></span>
-              </NavLink>
-              <div className="sidebar-foot">
+      {/* 全应用共用一个 Tooltip 计时器：在相邻按钮间移动时提示无需再等待 */}
+      <TooltipProvider delayDuration={300}>
+        <div className="app">
+          <TitleBar
+            showCaptions={showCaptions}
+            onToggleCaptions={() => void api.settingsSet({ showCaptions: !showCaptions })}
+            navCollapsed={collapsed}
+            onToggleNav={toggleSidebar}
+          />
+          <div className="app-body">
+            <div
+              className={collapsed ? 'sidebar-frame collapsed' : 'sidebar-frame'}
+              onTransitionEnd={finishSidebarResize}
+            >
+              <nav className="sidebar" aria-label="主菜单">
+                {NAV_ITEMS.map((item) => (
+                  <Fragment key={item.to}>
+                    {item.dividerBefore && <hr className="sidebar-divider" />}
+                    <NavLink to={item.to} title={item.label}>
+                      <span className="nav-icon">{item.icon}</span>
+                      <span className="nav-label">{item.label}</span>
+                    </NavLink>
+                  </Fragment>
+                ))}
                 <button
                   type="button"
-                  className={`version ${updateState}`}
-                  style={
-                    updateState === 'downloading'
-                      ? ({ '--pct': updatePct } as React.CSSProperties)
-                      : undefined
-                  }
-                  title={
-                    updateState === 'downloaded'
-                      ? '更新已就绪，点击重启安装'
-                      : updateState === 'error'
-                        ? '更新失败，点击重试'
-                        : updateState === 'downloading'
-                          ? `正在下载更新… ${updatePct}%`
-                          : '点击检查更新'
-                  }
-                  aria-disabled={updateState === 'downloading'}
-                  onClick={() => {
-                    if (updateState === 'downloaded') api.updateInstall()
-                    else if (updateState !== 'downloading') void manualCheck()
-                  }}
+                  className="sidebar-toggle"
+                  aria-expanded={!collapsed}
+                  aria-label={collapsed ? '展开菜单' : '收起菜单'}
+                  title={collapsed ? '展开菜单' : '收起菜单'}
+                  onClick={toggleSidebar}
                 >
-                  {updateState === 'downloaded' ? '新版就绪' : `v${appVersion}`}
+                  <span className="nav-icon"><SidebarToggleIcon mirrored={collapsed} /></span>
                 </button>
-                {checkHint && <span className="version-hint">{checkHint}</span>}
-              </div>
-            </nav>
+                <NavLink to="/settings" title="设置" aria-label="设置">
+                  <span className="nav-icon"><GearIcon /></span>
+                </NavLink>
+                <div className="sidebar-foot">
+                  <button
+                    type="button"
+                    className={`version ${updateState}`}
+                    style={
+                      updateState === 'downloading'
+                        ? ({ '--pct': updatePct } as React.CSSProperties)
+                        : undefined
+                    }
+                    title={
+                      updateState === 'downloaded'
+                        ? '更新已就绪，点击重启安装'
+                        : updateState === 'error'
+                          ? '更新失败，点击重试'
+                          : updateState === 'downloading'
+                            ? `正在下载更新… ${updatePct}%`
+                            : '点击检查更新'
+                    }
+                    aria-disabled={updateState === 'downloading'}
+                    onClick={() => {
+                      if (updateState === 'downloaded') api.updateInstall()
+                      else if (updateState !== 'downloading') void manualCheck()
+                    }}
+                  >
+                    {updateState === 'downloaded' ? '新版就绪' : `v${appVersion}`}
+                  </button>
+                  {checkHint && <span className="version-hint">{checkHint}</span>}
+                </div>
+              </nav>
+            </div>
+            <MainArea />
           </div>
-          <MainArea />
         </div>
-      </div>
+      </TooltipProvider>
     </HashRouter>
   )
 }

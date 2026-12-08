@@ -110,7 +110,7 @@ afterEach(cleanup)
 describe('App 冒烟', () => {
   it('切换菜单只暂停本地视频，返回后保留同一个播放器、进度和字幕', async () => {
     const view = render(<MantineProvider><App /></MantineProvider>)
-    expect(view.container.querySelector('.titlebar')).toBeTruthy()
+    expect(view.getByRole('banner')).toBeTruthy()
     expect(view.container.querySelector('.sidebar')).toBeTruthy()
     await act(async () => { fireEvent.click(view.getByRole('link', { name: '本地' })) })
     // 本地页按路由懒加载：等页面块加载完再点
@@ -227,6 +227,47 @@ describe('App 冒烟', () => {
     } finally {
       apiMock.favList.mockImplementation(async () => [])
     }
+  })
+
+  it('在收藏页的地址栏输入关键词回车：切到浏览页并在原 webview 加载搜索页', async () => {
+    const view = render(<MantineProvider><App /></MantineProvider>)
+    await act(async () => { await Promise.resolve() })
+    const webview = view.container.querySelector('webview') as unknown as HTMLElement
+    expect(webview).toBeTruthy()
+    const loadURL = vi.fn(async () => undefined)
+    Object.assign(webview, {
+      loadURL,
+      getURL: () => 'https://www.youtube.com/',
+      isLoading: () => false,
+      insertCSS: vi.fn(async () => ''),
+      executeJavaScript: vi.fn(async () => undefined)
+    })
+    await act(async () => { webview.dispatchEvent(new Event('dom-ready')) })
+
+    await act(async () => { fireEvent.click(view.getByRole('link', { name: '收藏' })) })
+    const address = view.getByPlaceholderText('搜索 YouTube 或粘贴视频链接') as HTMLInputElement
+    expect(address.value).toBe('')
+    await act(async () => {
+      fireEvent.focus(address)
+      fireEvent.change(address, { target: { value: 'hello' } })
+      fireEvent.keyDown(address, { key: 'Enter' })
+    })
+
+    expect(view.getByRole('link', { name: '浏览' }).getAttribute('aria-current')).toBe('page')
+    expect(loadURL).toHaveBeenCalledWith('https://www.youtube.com/results?search_query=hello')
+    expect(view.container.querySelectorAll('webview')).toHaveLength(1)
+    expect(view.container.querySelector('webview')).toBe(webview)
+    view.unmount()
+  })
+
+  it('不在浏览页时后退按钮不可用', async () => {
+    const view = render(<MantineProvider><App /></MantineProvider>)
+    await act(async () => { await Promise.resolve() })
+    expect((view.getByRole('button', { name: '后退' }) as HTMLButtonElement).disabled).toBe(false)
+
+    await act(async () => { fireEvent.click(view.getByRole('link', { name: '收藏' })) })
+    expect((view.getByRole('button', { name: '后退' }) as HTMLButtonElement).disabled).toBe(true)
+    view.unmount()
   })
 
   it('设置页只回写变化的键：不覆盖别处改过的设置，文本框失焦才写盘', async () => {

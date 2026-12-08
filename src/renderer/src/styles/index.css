@@ -3,10 +3,11 @@
    层次由低到高：theme < base < mantine < legacy < components < utilities。
    - 不引入 tailwindcss/preflight.css：旧页面依赖浏览器默认样式，全局重置会让它们走样。
    - Mantine 与旧样式表放进较低的层，新组件的 Tailwind 工具类总能覆盖它们。
+   - 工具类只扫描渲染进程源码：source("../") = src/renderer/src（默认会从 Vite 根 src/renderer 起扫）。
    ============================================================ */
 @layer theme, base, mantine, legacy, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
-@import "tailwindcss/utilities.css" layer(utilities);
+@import "tailwindcss/utilities.css" layer(utilities) source("../");
 @import "tw-animate-css";
 @import "@fontsource-variable/inter";
 @import "@mantine/core/styles.layer.css";

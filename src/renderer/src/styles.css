@@ -831,6 +831,7 @@ select:where(:not(.ui-v2 *)):focus {
 
 /* ---------- 应用级全屏 ---------- */
 body.el-app-fs .titlebar,
+body.el-app-fs [data-app-chrome],
 body.el-app-fs .sidebar-frame,
 body.el-app-fs .navbar,
 body.el-app-fs .side-panel {

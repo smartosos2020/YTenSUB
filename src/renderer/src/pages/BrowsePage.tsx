@@ -7,9 +7,10 @@ import { Cue, findActiveCueIndex, parseCaptionText, toBilingualSrt } from '../..
 import { EXTRACT_SCRIPT } from '../../../shared/extract'
 import { fetchProCues } from '../../../shared/auth-api'
 import { loadAvailableCaptions } from '../../../shared/caption-loader'
-import { CaptionTexture, Favorite, Folder, Theme, VocabItem } from '../../../shared/types'
+import { CaptionTexture, Favorite, Theme, VocabItem } from '../../../shared/types'
 import { toKnownLemmas, findSavedByLemma, lemmatize, useLemmaVersion } from '../lemma'
 import { browseUrlFromParams, readOpenVideoNonce } from '../lib/open-video'
+import { publishBrowseBar, registerBrowseActions } from '../lib/browse-bridge'
 import { mapsEqual, setsEqual, useStableByContent } from '../lib/stable'
 import { captionFontCss } from '../caption-fonts'
 import { registerGuestAudio } from '../guest-audio'
@@ -22,12 +23,6 @@ import SubtitlePanel, { WordSelection } from '../components/SubtitlePanel'
 import FavoritesTab from '../components/FavoritesTab'
 import CaptionOverlay from '../components/CaptionOverlay'
 import TranslatePopup from '../components/TranslatePopup'
-import SidebarToggleIcon from '../components/SidebarToggleIcon'
-import BackIcon from '../components/icons/BackIcon'
-import ForwardIcon from '../components/icons/ForwardIcon'
-import ReloadIcon from '../components/icons/ReloadIcon'
-import OpenIcon from '../components/icons/OpenIcon'
-import StarIcon from '../components/icons/StarIcon'
 
 interface VideoInfo {
   videoId: string
@@ -73,6 +68,7 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
   // 否则把 guest 上报的 URL 回写 src 会把 SPA 导航变成整页重载。
   // 唯一例外：webview 还没挂载（preload 路径未就绪）时收到打开命令，直接改初始 src
   const [src, setSrc] = useState(initialUrl)
+  // 当前地址：发布给标题栏的地址栏显示（随 guest 导航更新）
   const [addressInput, setAddressInput] = useState(initialUrl)
   const [video, setVideo] = useState<VideoInfo | null>(null)
   const [cues, setCues] = useState<Cue[]>([])
@@ -85,8 +81,6 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
   const [popupTime, setPopupTime] = useState(0)
   const [hasCaptions, setHasCaptions] = useState(true)
   const [isFav, setIsFav] = useState(false)
-  const [favMenuOpen, setFavMenuOpen] = useState(false)
-  const [folders, setFolders] = useState<Folder[]>([])
   const [selection, setSelection] = useState<WordSelection | null>(null)
   // 悬停取词状态：弹窗是否由悬停触发（离开字幕自动关）、鼠标是否在弹窗上、关闭倒计时
   const popupFromHoverRef = useRef(false)
@@ -717,86 +711,49 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
     })
   }, [cues, showZh, zhLines, videoTitle, videoId])
 
-  const navigate = (): void => {
-    const url = toUrl(addressInput)
-    setAddressInput(url)
-    loadInWebview(url)
-  }
+  // 标题栏（地址栏、星标、右栏开关）：状态经 browse-bridge 发布给标题栏
+  const hasVideo = video !== null
+  useEffect(() => {
+    publishBrowseBar({ url: addressInput, title: videoTitle ?? '', hasVideo, isFav, sideCollapsed })
+  }, [addressInput, videoTitle, hasVideo, isFav, sideCollapsed])
 
-  const openFavMenu = async (): Promise<void> => {
-    if (isFav) {
-      if (video) {
+  // 标题栏按钮的操作：依赖最新的 video / 右栏状态，变化时重新注册
+  useEffect(() => {
+    registerBrowseActions({
+      back: () => wvRef.current?.goBack(),
+      forward: () => wvRef.current?.goForward(),
+      reload: () => wvRef.current?.reload(),
+      open: (input) => {
+        const url = toUrl(input)
+        setAddressInput(url)
+        loadInWebview(url)
+      },
+      removeFav: async () => {
+        if (!video) return
         await api.favRemove(video.videoId)
         setIsFav(false)
-      }
-      return
-    }
-    setFolders(await api.folderList())
-    setFavMenuOpen((v) => !v)
-  }
-
-  const addToFolder = async (folderId: string | null): Promise<void> => {
-    if (!video) return
-    await api.favAdd({
-      videoId: video.videoId,
-      title: video.title,
-      channel: video.channel,
-      thumbnail: `https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg`,
-      folderId,
-      duration: video.duration,
-      avatar: video.avatar,
-      ytCategory: video.category
+      },
+      addToFolder: async (folderId) => {
+        if (!video) return
+        await api.favAdd({
+          videoId: video.videoId,
+          title: video.title,
+          channel: video.channel,
+          thumbnail: `https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg`,
+          folderId,
+          duration: video.duration,
+          avatar: video.avatar,
+          ytCategory: video.category
+        })
+        setIsFav(true)
+      },
+      toggleSide
     })
-    setIsFav(true)
-    setFavMenuOpen(false)
-  }
+    return () => registerBrowseActions(null)
+  }, [video, toggleSide, loadInWebview])
 
   return (
     <div className="browse-page">
-      <div className="navbar">
-        <button title="后退" onClick={() => wvRef.current?.goBack()}>
-          <BackIcon />
-        </button>
-        <button title="前进" onClick={() => wvRef.current?.goForward()}>
-          <ForwardIcon />
-        </button>
-        <button title="刷新" onClick={() => wvRef.current?.reload()}>
-          <ReloadIcon />
-        </button>
-        <input
-          value={addressInput}
-          onChange={(e) => setAddressInput(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && navigate()}
-          placeholder="输入 YouTube 链接，或输入关键词搜索"
-        />
-        <button title="打开" onClick={navigate}>
-          <OpenIcon />
-        </button>
-        <div className="fav-wrap">
-          <button
-            className={isFav ? 'fav-toggle active' : 'fav-toggle'}
-            disabled={!video}
-            title={isFav ? '已收藏（点击取消）' : '收藏'}
-            onClick={openFavMenu}
-          >
-            <StarIcon />
-          </button>
-          {favMenuOpen && video && (
-            <div className="fav-menu">
-              <div className="fav-menu-title">收藏到</div>
-              <button onClick={() => void addToFolder(null)}>未分类</button>
-              {folders.map((f) => (
-                <button key={f.id} onClick={() => void addToFolder(f.id)}>
-                  {f.name}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-        <button title={sideCollapsed ? '展开右栏' : '收起右栏'} onClick={toggleSide}>
-          <SidebarToggleIcon mirrored />
-        </button>
-      </div>
       <div className="browse-body">
         <div className="video-wrap">
           {preloadPath && (

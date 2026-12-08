@@ -3,7 +3,7 @@ import ReactDOM from 'react-dom/client'
 import { createTheme, MantineProvider } from '@mantine/core'
 import App from './App'
 import { api, SETTINGS_CHANGED_EVENT } from './api'
-import { resolveTheme } from './theme'
+import { applyTheme, resolveTheme } from './theme'
 import { loadLemmatizer } from './lemma'
 // 样式总入口：Tailwind、Inter、Mantine（mantine 层）、旧样式表（legacy 层）
 import './styles/index.css'
@@ -55,6 +55,10 @@ function Root(): JSX.Element {
     </MantineProvider>
   )
 }
+
+// 首帧前先按默认设置（跟随系统 + 蓝色）写好主题变量，新外壳的 --yt-* 颜色第一帧就有值；
+// App 读到用户设置后再按实际选择重新应用
+applyTheme('system', 'blue')
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
