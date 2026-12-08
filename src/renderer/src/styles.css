@@ -915,74 +915,7 @@ body.side-resizing .side-panel {
   color: var(--known);
 }
 
-/* ---------- Subtitle panel ---------- */
-/* 字幕列表外壳：顶部开关工具条 + 滚动列表 */
-.subs-wrap {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.subs-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
-  color: var(--text-dim);
-  font-size: 13px;
-}
-
-.subs-toolbar-label {
-  user-select: none;
-}
-
-.subs-toolbar-status {
-  font-size: 12px;
-  color: var(--accent-dim);
-}
-
-.subs-toolbar-spacer {
-  flex: 1;
-}
-
-/* 中文轨时间微调 */
-.zh-offset {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-}
-
-.zh-offset-btn {
-  padding: 1px 7px;
-  font-size: 12px;
-}
-
-.zh-offset-value {
-  min-width: 38px;
-  text-align: center;
-  color: var(--text-dim);
-}
-
-/* 工具条内的小图标按钮（单句循环 / 导出字幕） */
-.subs-toolbar .icon-btn {
-  padding: 3px;
-  color: var(--text-dim);
-}
-
-.subs-toolbar .icon-btn svg {
-  width: 15px;
-  height: 15px;
-}
-
-.subs-toolbar .icon-btn.looping {
-  background: var(--active-bg);
-  color: var(--text-strong);
-}
-
-/* 中文字幕滑动开关（iOS 比例：40×24 槽 + 20px 白圆拇指） */
+/* 滑动开关（复习页释义开关；iOS 比例：40×24 槽 + 20px 白圆拇指） */
 .switch {
   position: relative;
   display: inline-block;
@@ -1032,51 +965,6 @@ body.side-resizing .side-panel {
 .switch input:disabled + .switch-slider {
   opacity: 0.4;
   cursor: default;
-}
-
-.subtitle-panel {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 10px;
-}
-
-.subtitle-panel.empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-dim);
-  text-align: center;
-  padding: 20px;
-}
-
-.cue {
-  padding: 6px 10px;
-  border-radius: 8px;
-  cursor: pointer;
-  line-height: 1.6;
-  user-select: text;
-  color: var(--text-dim);
-  border-left: 2px solid transparent;
-}
-
-.cue:hover {
-  background: var(--hover-bg);
-  color: var(--text);
-}
-
-.cue.active {
-  background: var(--accent-soft);
-  border-left-color: var(--accent);
-  color: var(--text-strong);
-}
-
-/* 每条英文字幕下方紧贴的中文字幕 */
-.cue-zh {
-  margin-top: 2px;
-  font-size: 13px;
-  line-height: 1.5;
-  opacity: 0.85;
 }
 
 /* ---------- Translate popup（卡片本体已迁到 Tailwind，见 TranslatePopup.tsx） ---------- */

@@ -19,6 +19,7 @@ import { captionFontCss } from '../caption-fonts'
 import { registerGuestAudio } from '../guest-audio'
 import { useSidePanel } from '../hooks/useSidePanel'
 import { useGuestTheme } from '../hooks/useGuestTheme'
+import { toast } from 'sonner'
 import { useZhSubtitles } from '../hooks/useZhSubtitles'
 import { useAppFullscreen } from '../hooks/useAppFullscreen'
 import { useBackForwardNav } from '../hooks/useBackForwardNav'
@@ -96,6 +97,8 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
   // 翻译弹窗打开时的播放时间（加入生词本时记录出处）
   const [popupTime, setPopupTime] = useState(0)
   const [hasCaptions, setHasCaptions] = useState(true)
+  /** 字幕提取进行中（列表显示骨架代替空状态文案） */
+  const [extracting, setExtracting] = useState(false)
   const [isFav, setIsFav] = useState(false)
   const [selection, setSelection] = useState<WordSelection | null>(null)
   const occurrences = useMemo(
@@ -340,94 +343,100 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
     async (wv: WebviewTag, videoId: string): Promise<void> => {
       const job = ++extractJobRef.current
       const isCurrent = (): boolean => extractJobRef.current === job
-      // The player owns subtitle loading, so favorites, curated cards and direct URLs behave alike.
-      const cached = await loadAvailableCaptions({
-        readCache: () => api.captionsGetCache(videoId),
-        readRemote: async () => {
-          const auth = await api.authGet()
-          if (!auth || !isCurrent()) return null
-          const en = await fetchProCues(auth.token, videoId)
-          if (!en.length || !isCurrent()) return null
-          const favorite = (await api.favList() as Favorite[]).find(item => item.videoId === videoId)
-          const entry = {
-            title: favorite?.title ?? '', channel: favorite?.channel ?? '', duration: favorite?.duration,
-            ytCategory: favorite?.ytCategory, en, zh: null, touchedAt: Date.now()
-          }
-          void api.captionsPutCache(videoId, entry).catch(() => {})
-          return entry
-        },
-        isCurrent
-      })
-      if (extractJobRef.current !== job) return
-      if (cached) {
-        const favorite = await api.favIs(videoId).catch(() => false)
-        if (!isCurrent()) return
-        loadZhNative(cached.zh ?? [])
-        setVideo({ videoId, title: cached.title, channel: cached.channel, duration: cached.duration, avatar: cached.avatar, category: cached.ytCategory })
-        setHasCaptions(cached.en.length > 0)
-        setCues(cached.en)
-        setIsFav(favorite)
-        return
-      }
-      for (let attempt = 0; attempt < 3; attempt++) {
-        if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 1200 * attempt))
-        if (!isCurrent()) return
-        try {
-          const res = await wv.executeJavaScript(EXTRACT_SCRIPT)
-          if (extractJobRef.current !== job) return
-          if (res?.ok && res.videoId === videoId) {
-            // 字幕正文走主进程抓取（guest 里会被 YouTube 拖慢 35s+），英中两路并行
-            let zhUrl: string | null = res.zhBaseUrl ?? null
-            if (!zhUrl && res.enBaseUrl) {
-              const u = new URL(res.enBaseUrl)
-              u.searchParams.set('tlang', 'zh-Hans') // 无自带中文轨时用 YouTube 机翻轨
-              zhUrl = u.toString()
+      setExtracting(true)
+      try {
+        // The player owns subtitle loading, so favorites, curated cards and direct URLs behave alike.
+        const cached = await loadAvailableCaptions({
+          readCache: () => api.captionsGetCache(videoId),
+          readRemote: async () => {
+            const auth = await api.authGet()
+            if (!auth || !isCurrent()) return null
+            const en = await fetchProCues(auth.token, videoId)
+            if (!en.length || !isCurrent()) return null
+            const favorite = (await api.favList() as Favorite[]).find(item => item.videoId === videoId)
+            const entry = {
+              title: favorite?.title ?? '', channel: favorite?.channel ?? '', duration: favorite?.duration,
+              ytCategory: favorite?.ytCategory, en, zh: null, touchedAt: Date.now()
             }
-            const [enText, zhText] = await Promise.all([
-              res.enBaseUrl ? api.captionsFetchText(res.enBaseUrl) : Promise.resolve(null),
-              zhUrl ? api.captionsFetchText(zhUrl) : Promise.resolve(null)
-            ])
+            void api.captionsPutCache(videoId, entry).catch(() => {})
+            return entry
+          },
+          isCurrent
+        })
+        if (extractJobRef.current !== job) return
+        if (cached) {
+          const favorite = await api.favIs(videoId).catch(() => false)
+          if (!isCurrent()) return
+          loadZhNative(cached.zh ?? [])
+          setVideo({ videoId, title: cached.title, channel: cached.channel, duration: cached.duration, avatar: cached.avatar, category: cached.ytCategory })
+          setHasCaptions(cached.en.length > 0)
+          setCues(cached.en)
+          setIsFav(favorite)
+          return
+        }
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 1200 * attempt))
+          if (!isCurrent()) return
+          try {
+            const res = await wv.executeJavaScript(EXTRACT_SCRIPT)
             if (extractJobRef.current !== job) return
-            const parsed = parseCaptionText(enText)
-            if (!parsed.length && attempt < 2) continue
-            if (res.hasCaptions && parsed.length === 0) {
-              console.warn('[ytensub] 字幕解析为空')
+            if (res?.ok && res.videoId === videoId) {
+              // 字幕正文走主进程抓取（guest 里会被 YouTube 拖慢 35s+），英中两路并行
+              let zhUrl: string | null = res.zhBaseUrl ?? null
+              if (!zhUrl && res.enBaseUrl) {
+                const u = new URL(res.enBaseUrl)
+                u.searchParams.set('tlang', 'zh-Hans') // 无自带中文轨时用 YouTube 机翻轨
+                zhUrl = u.toString()
+              }
+              const [enText, zhText] = await Promise.all([
+                res.enBaseUrl ? api.captionsFetchText(res.enBaseUrl) : Promise.resolve(null),
+                zhUrl ? api.captionsFetchText(zhUrl) : Promise.resolve(null)
+              ])
+              if (extractJobRef.current !== job) return
+              const parsed = parseCaptionText(enText)
+              if (!parsed.length && attempt < 2) continue
+              if (res.hasCaptions && parsed.length === 0) {
+                console.warn('[ytensub] 字幕解析为空')
+              }
+              const zhParsed = parseCaptionText(zhText)
+              loadZhNative(zhParsed)
+              setVideo({ videoId: res.videoId, title: res.title, channel: res.channel, duration: res.duration, avatar: res.channelAvatar, category: res.ytCategory })
+              setHasCaptions(res.hasCaptions)
+              setCues(parsed)
+              const favorite = await api.favIs(res.videoId).catch(() => false)
+              if (!isCurrent()) return
+              setIsFav(favorite)
+              // 写入本地缓存：下次打开同视频秒出（空字幕不写，留给下次重试）
+              void api
+                .captionsPutCache(res.videoId, {
+                  title: res.title,
+                  channel: res.channel,
+                  duration: res.duration,
+                  avatar: res.channelAvatar,
+                  ytCategory: res.ytCategory,
+                  en: parsed,
+                  zh: zhParsed.length > 0 ? zhParsed : null
+                })
+                .catch(() => {})
+              return
+            } else {
+              if (extractJobRef.current !== job) return
+              if (attempt < 2) continue
+              setVideo(null)
+              setCues([])
+              resetZh()
             }
-            const zhParsed = parseCaptionText(zhText)
-            loadZhNative(zhParsed)
-            setVideo({ videoId: res.videoId, title: res.title, channel: res.channel, duration: res.duration, avatar: res.channelAvatar, category: res.ytCategory })
-            setHasCaptions(res.hasCaptions)
-            setCues(parsed)
-            const favorite = await api.favIs(res.videoId).catch(() => false)
-            if (!isCurrent()) return
-            setIsFav(favorite)
-            // 写入本地缓存：下次打开同视频秒出（空字幕不写，留给下次重试）
-            void api
-              .captionsPutCache(res.videoId, {
-                title: res.title,
-                channel: res.channel,
-                duration: res.duration,
-                avatar: res.channelAvatar,
-                ytCategory: res.ytCategory,
-                en: parsed,
-                zh: zhParsed.length > 0 ? zhParsed : null
-              })
-              .catch(() => {})
-            return
-          } else {
+          } catch {
             if (extractJobRef.current !== job) return
             if (attempt < 2) continue
             setVideo(null)
             setCues([])
             resetZh()
           }
-        } catch {
-          if (extractJobRef.current !== job) return
-          if (attempt < 2) continue
-          setVideo(null)
-          setCues([])
-          resetZh()
         }
+      } finally {
+        // 只有当前任务能清除提取状态（已被新视频作废的旧任务不碰）
+        if (extractJobRef.current === job) setExtracting(false)
       }
     },
     [resetZh, loadZhNative]
@@ -604,6 +613,7 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
           }
         } else {
           extractJobRef.current++ // 离开视频页：作废进行中的提取任务
+          setExtracting(false)
           setVideo(null)
           setCues([])
           resetZh()
@@ -740,14 +750,17 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
   /** 导出双语字幕（SRT）：英文行 + 当前中文行（如有）。引用稳定，字幕面板 memo 才有效 */
   const videoTitle = video?.title
   const videoId = video?.videoId
-  const exportSubs = useCallback((): void => {
+  const exportSubs = useCallback(async (): Promise<void> => {
     if (cues.length === 0) return
-    void api.saveTextFile({
-      defaultName: `${videoTitle || videoId || 'subtitles'}.srt`,
-      content: toBilingualSrt(cues, showZh ? zhLines : null),
-      filterName: 'SRT 字幕',
-      ext: 'srt'
-    })
+    const saved = await api
+      .saveTextFile({
+        defaultName: `${videoTitle || videoId || 'subtitles'}.srt`,
+        content: toBilingualSrt(cues, showZh ? zhLines : null),
+        filterName: 'SRT 字幕',
+        ext: 'srt'
+      })
+      .catch(() => null)
+    if (saved) toast('已导出')
   }, [cues, showZh, zhLines, videoTitle, videoId])
 
   // 标题栏（地址栏、星标、右栏开关）：状态经 browse-bridge 发布给标题栏
@@ -879,6 +892,7 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
                 zhOffset={zhOffset}
                 onZhOffset={adjustZhOffset}
                 onExport={exportSubs}
+                loading={extracting}
               />
             ) : (
               <FavoritesTab />

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render } from '@testing-library/react'
+import type { ComponentProps } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import CaptionOverlay from '../src/renderer/src/components/CaptionOverlay'
 import SubtitlePanel from '../src/renderer/src/components/SubtitlePanel'
@@ -26,15 +27,98 @@ describe('stale activeIdx after cues are cleared', () => {
     it(`SubtitlePanel tolerates out-of-range activeIdx (${list.length} cues)`, () => {
       expect(() =>
         render(
-          <SubtitlePanel cues={list} windowed activeIdx={5} hasCaptions onSeek={noop}
-            onWordSelect={noop} showZh={false} zhLines={null} zhLoading={false}
-            onShowZhChange={noop} knownWords={new Set()} savedTranslations={new Map()}
-            hasZhNative={false} zhOffset={0}
-            onZhOffset={noop} onExport={noop} />
+          <TooltipProvider>
+            <SubtitlePanel cues={list} windowed activeIdx={5} hasCaptions onSeek={noop}
+              onWordSelect={noop} showZh={false} zhLines={null} zhLoading={false}
+              onShowZhChange={noop} knownWords={new Set()} savedTranslations={new Map()}
+              hasZhNative={false} zhOffset={0}
+              onZhOffset={noop} onExport={noop} />
+          </TooltipProvider>
         )
       ).not.toThrow()
     })
   }
+})
+
+const threeCues = [
+  { start: 0, dur: 1, text: 'one' },
+  { start: 2, dur: 1, text: 'two' },
+  { start: 4, dur: 1, text: 'three' }
+]
+
+function renderPanel(over: Partial<ComponentProps<typeof SubtitlePanel>> = {}) {
+  return render(
+    <TooltipProvider>
+      <SubtitlePanel cues={threeCues} activeIdx={1} hasCaptions onSeek={noop}
+        onWordSelect={noop} showZh={false} zhLines={null} zhLoading={false}
+        onShowZhChange={noop} knownWords={new Set()} savedTranslations={new Map()}
+        hasZhNative={false} zhOffset={0} onZhOffset={noop} onExport={noop} {...over} />
+    </TooltipProvider>
+  )
+}
+
+describe('SubtitlePanel list and toolbar', () => {
+  // jsdom 没有 scrollIntoView（非虚拟列表换句时会调用）
+  Element.prototype.scrollIntoView ??= vi.fn()
+
+  it('marks the current sentence with aria-current and earlier ones as played', () => {
+    const { container } = renderPanel()
+    const rows = [...container.querySelectorAll('[data-cue-idx]')]
+    expect(rows.map((r) => r.getAttribute('aria-current'))).toEqual([null, 'true', null])
+    expect(rows.map((r) => r.getAttribute('data-played'))).toEqual(['true', null, null])
+  })
+
+  it('the 英 / 双 toggle switches Chinese subtitles on', () => {
+    const onShowZhChange = vi.fn()
+    const view = renderPanel({ onShowZhChange })
+    expect(view.getByRole('radio', { name: '英' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(view.getByRole('radio', { name: '双' }))
+    expect(onShowZhChange).toHaveBeenCalledWith(true)
+  })
+
+  it('the toggle and export are disabled without cues', () => {
+    const view = renderPanel({ cues: [] })
+    expect((view.getByRole('radio', { name: '双' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((view.getByRole('button', { name: '导出双语字幕（SRT）' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('export calls onExport', () => {
+    const onExport = vi.fn()
+    const view = renderPanel({ onExport })
+    fireEvent.click(view.getByRole('button', { name: '导出双语字幕（SRT）' }))
+    expect(onExport).toHaveBeenCalledTimes(1)
+  })
+
+  it('the ⋯ menu nudges the Chinese track and stays hidden when it has nothing to show', async () => {
+    expect(renderPanel({ showZh: true }).queryByRole('button', { name: '更多' })).toBeNull()
+    cleanup()
+    const onZhOffset = vi.fn()
+    const view = renderPanel({ showZh: true, hasZhNative: true, zhOffset: 0.5, onZhOffset })
+    fireEvent.keyDown(view.getByRole('button', { name: '更多' }), { key: 'Enter' })
+    expect(await view.findByText('当前 +0.5s')).toBeTruthy()
+    fireEvent.click(view.getByRole('menuitem', { name: '+0.5s' }))
+    expect(onZhOffset).toHaveBeenCalledWith(0.5)
+    fireEvent.click(view.getByRole('menuitem', { name: '−0.5s' }))
+    expect(onZhOffset).toHaveBeenCalledWith(-0.5)
+  })
+
+  it('extraMenu content shows up in the ⋯ menu', async () => {
+    const view = renderPanel({ extraMenu: <div>英文字幕偏移</div> })
+    fireEvent.keyDown(view.getByRole('button', { name: '更多' }), { key: 'Enter' })
+    expect(await view.findByText('英文字幕偏移')).toBeTruthy()
+  })
+
+  it('shows a skeleton instead of the empty copy while extracting', () => {
+    const view = renderPanel({ cues: [], loading: true })
+    expect(view.getByLabelText('字幕加载中')).toBeTruthy()
+    expect(view.queryByText('打开一个视频，字幕会显示在这里')).toBeNull()
+  })
+
+  it('empty copy distinguishes no video from no English captions', () => {
+    expect(renderPanel({ cues: [] }).getByText('打开一个视频，字幕会显示在这里')).toBeTruthy()
+    cleanup()
+    expect(renderPanel({ cues: [], hasCaptions: false }).getByText('该视频没有英文字幕')).toBeTruthy()
+  })
 })
 
 describe('CaptionOverlay position', () => {

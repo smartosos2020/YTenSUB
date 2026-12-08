@@ -19,6 +19,7 @@ import type { PlayerPort } from '../../../shared/sentence-nav'
 import type { LocalVideoFile, OnlineSubtitleCandidate } from '../../../shared/local-media'
 import { formatSubtitleSearchQuery } from '../../../shared/local-media'
 import type { CaptionPosition, CaptionTexture, VocabItem } from '../../../shared/types'
+import { toast } from 'sonner'
 import { api, SETTINGS_CHANGED_EVENT, VOCAB_CHANGED_EVENT } from '../api'
 import { captionFontCss } from '../caption-fonts'
 import { countOccurrences } from '../../../shared/word-tags'
@@ -584,14 +585,17 @@ export default function LocalPage({ isActive = true, openRequest }: {
     if (videoRef.current) videoRef.current.muted = muted
   }
 
-  const exportSubtitles = (): void => {
+  const exportSubtitles = async (): Promise<void> => {
     if (!cues.length) return
-    void api.saveTextFile({
-      defaultName: `${media?.name ?? 'subtitles'}.srt`,
-      content: toBilingualSrt(shiftedCues, showZh ? zhLines : null),
-      filterName: 'SRT 字幕',
-      ext: 'srt'
-    })
+    const saved = await api
+      .saveTextFile({
+        defaultName: `${media?.name ?? 'subtitles'}.srt`,
+        content: toBilingualSrt(shiftedCues, showZh ? zhLines : null),
+        filterName: 'SRT 字幕',
+        ext: 'srt'
+      })
+      .catch(() => null)
+    if (saved) toast('已导出')
   }
 
   return (
