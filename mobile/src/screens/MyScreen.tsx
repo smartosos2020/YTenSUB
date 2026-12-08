@@ -396,7 +396,10 @@ export default function MyScreen(): React.JSX.Element {
                         {PLAN_LABEL[entitlement.plan]}
                       </Text>
                     </View>
-                  ) : null}
+                  ) : (
+                    // 还没拿到权益（启动预热未完成或离线）：占位，点右侧刷新获取
+                    <Text style={[styles.label, { color: p.fg3 }]}>—</Text>
+                  )}
                 </View>
                 <Text style={[styles.label, styles.gapTopSm, { color: p.fg2 }]}>会员到期时间</Text>
                 <Text style={[styles.expires, { color: p.fg }]}>{entitlement ? fmtExpires(entitlement.expiresAt) : '—'}</Text>
