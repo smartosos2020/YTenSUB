@@ -118,7 +118,7 @@ export default function SyncSheet({ visible, onClose, onSynced }: Props): React.
       open={visible}
       onClose={onClose}
       title="与电脑同步"
-      subtitle="电脑端：设置 → 数据维护 → 显示手机配对码。手机和电脑需连接同一个 WiFi。"
+      subtitle="电脑端：设置 → 数据 → 显示手机配对码。手机和电脑需连接同一个 WiFi。"
     >
       {scanning ? (
         <View style={styles.scannerWrap}>

@@ -1,31 +1,72 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import QRCode from 'qrcode'
+import { toast } from 'sonner'
 import {
-  ActionIcon,
-  Button,
-  PasswordInput,
-  SegmentedControl,
-  Select,
-  Slider,
-  Switch,
-  TextInput
-} from '@mantine/core'
+  ArrowRight,
+  BookPlus,
+  Bot,
+  Captions,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Database,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Image as ImageIcon,
+  ImageOff,
+  Info,
+  Languages,
+  Loader2,
+  LocateFixed,
+  MonitorSmartphone,
+  Moon,
+  MousePointer2,
+  Palette,
+  QrCode,
+  RefreshCw,
+  RotateCcw,
+  Sun,
+  Trash2,
+  Upload,
+  Volume2,
+  X,
+  type LucideIcon
+} from 'lucide-react'
 import { api, SETTINGS_CHANGED_EVENT } from '../api'
 import { applyTheme, ACCENTS } from '../theme'
 import { CAPTION_FONTS, captionFontCss } from '../caption-fonts'
 import { Cue } from '../../../shared/captions'
-import { CaptionTexture, DEFAULT_SETTINGS, LlmSettings, MASTERED_LEVEL, Settings, ShadowingStrategy, Theme, TranslateResult, TranslateSource, VocabItem } from '../../../shared/types'
+import { dayKey } from '../../../shared/review'
+import {
+  CaptionTexture,
+  DEFAULT_SETTINGS,
+  LlmSettings,
+  MASTERED_LEVEL,
+  Settings,
+  ShadowingStrategy,
+  Theme,
+  TranslateResult,
+  TranslateSource,
+  VocabItem
+} from '../../../shared/types'
 import { toKnownLemmas, findSavedByLemma, useLemmaVersion } from '../lemma'
 import CaptionOverlay from '../components/CaptionOverlay'
 import TranslatePopup from '../components/TranslatePopup'
 import { WordSelection } from '../components/SubtitlePanel'
-import MoonIcon from '../components/icons/MoonIcon'
-import SunIcon from '../components/icons/SunIcon'
-import AutoIcon from '../components/icons/AutoIcon'
-import VolumeIcon from '../components/icons/VolumeIcon'
-import BookIcon from '../components/icons/BookIcon'
-import SearchIcon from '../components/icons/SearchIcon'
 import PageShell from '../components/PageShell'
+import { cn } from '@renderer/lib/utils'
+import { Button } from '../components/ui/button'
+import { Input } from '../components/ui/input'
+import { IconButton } from '../components/ui/icon-button'
+import { Segmented } from '../components/ui/segmented'
+import { Select } from '../components/ui/select'
+import { Slider } from '../components/ui/slider'
+import { Switch } from '../components/ui/switch'
+import { Skeleton } from '../components/ui/skeleton'
+import { Tip } from '../components/ui/tip'
+import { ConfirmDialog } from '../components/ui/alert-dialog'
 
 const TRANSLATORS: { key: TranslateSource; label: string; hint: string }[] = [
   { key: 'local', label: '本地离线词典', hint: '内置常用词库，毫秒级即时查词' },
@@ -58,28 +99,42 @@ const LLM_PRESETS: { key: string; label: string; baseUrl: string; model: string;
   }
 ]
 
-const THEMES: { key: Theme; label: string; desc: string; icon: JSX.Element }[] = [
-  { key: 'night', label: '夜晚', desc: '深色护眼，适合夜间观影', icon: <MoonIcon /> },
-  { key: 'day', label: '白天', desc: '明亮通透，适合白天使用', icon: <SunIcon /> },
-  { key: 'system', label: '跟随系统', desc: '随系统外观自动切换', icon: <AutoIcon /> }
+const THEMES: { key: Theme; label: string; desc: string; icon: LucideIcon }[] = [
+  { key: 'night', label: '夜晚', desc: '深色护眼，适合夜间观影', icon: Moon },
+  { key: 'day', label: '白天', desc: '明亮通透，适合白天使用', icon: Sun },
+  { key: 'system', label: '跟随系统', desc: '随系统外观自动切换', icon: MonitorSmartphone }
 ]
 
-type SettingsTab = 'all' | 'appearance' | 'caption' | 'translate' | 'llm' | 'data'
+type SectionKey = 'appearance' | 'caption' | 'translate' | 'llm' | 'data' | 'about'
 
-const TABS: { key: SettingsTab; label: string }[] = [
-  { key: 'all', label: '全部' },
-  { key: 'appearance', label: '外观' },
-  { key: 'caption', label: '字幕排版' },
-  { key: 'translate', label: '翻译管道' },
-  { key: 'llm', label: 'LLM 模型' },
-  { key: 'data', label: '数据维护' }
+/** 左侧分区导航（顺序即页面顺序） */
+const SECTIONS: { key: SectionKey; label: string; icon: LucideIcon }[] = [
+  { key: 'appearance', label: '外观', icon: Palette },
+  { key: 'caption', label: '字幕', icon: Captions },
+  { key: 'translate', label: '翻译', icon: Languages },
+  { key: 'llm', label: 'LLM', icon: Bot },
+  { key: 'data', label: '数据', icon: Database },
+  { key: 'about', label: '关于', icon: Info }
 ]
 
-const WEIGHTS = [
+const WEIGHTS: { value: string; label: string }[] = [
   { value: '400', label: '常规' },
   { value: '500', label: '适中' },
   { value: '700', label: '加粗' },
   { value: '800', label: '特粗' }
+]
+
+const SHADOWING_STRATEGIES: { value: ShadowingStrategy; label: string }[] = [
+  { value: 'llm-fallback', label: 'LLM 优先，本地规则兜底（推荐）' },
+  { value: 'llm-only', label: '仅 LLM（质量最佳，需配置 API）' },
+  { value: 'rules-only', label: '仅本地规则（免费离线，质量较低）' },
+  { value: 'raw', label: '直接使用字幕（不提炼，保留完整语境）' }
+]
+
+const TEXTURES: { value: CaptionTexture; label: string }[] = [
+  { value: 'solid', label: '纯色（默认）' },
+  { value: 'glass', label: '毛玻璃' },
+  { value: 'none', label: '无边框纯文字' }
 ]
 
 /** 预览舞台的样本字幕：文本固定，组件与事件全是真实字幕浮层 */
@@ -121,11 +176,169 @@ function applyPatch(s: Settings, p: SettingsPatch): Settings {
 /** 文本框防抖写盘间隔（失焦立即写） */
 const TEXT_SAVE_DELAY = 600
 
+/** 分区：标题 + 一句说明 + 内容卡片 */
+function Section({
+  id,
+  title,
+  note,
+  sectionRef,
+  children
+}: {
+  id: SectionKey
+  title: string
+  note: string
+  sectionRef: (el: HTMLElement | null) => void
+  children: ReactNode
+}): JSX.Element {
+  return (
+    <section id={`settings-${id}`} ref={sectionRef} aria-labelledby={`settings-${id}-title`} className="flex flex-col gap-3 pb-8">
+      <div className="flex items-baseline gap-2">
+        <h3 id={`settings-${id}-title`} className="text-[15px] font-semibold text-fg">
+          {title}
+        </h3>
+        <span className="text-xs text-fg-3">{note}</span>
+      </div>
+      {children}
+    </section>
+  )
+}
+
+/** 设置卡片：行之间细线分隔 */
+function Card({ title, children }: { title?: string; children: ReactNode }): JSX.Element {
+  return (
+    <div className="flex flex-col">
+      {title && <div className="mb-1.5 px-1 text-xs font-medium text-fg-3">{title}</div>}
+      <div className="divide-y divide-line rounded-lg border border-line bg-panel">{children}</div>
+    </div>
+  )
+}
+
+/** 一行设置：图标 + 名称 + 说明，右侧控件 */
+function Row({
+  icon: Icon,
+  title,
+  hint,
+  children
+}: {
+  icon?: LucideIcon
+  title: ReactNode
+  hint?: ReactNode
+  children?: ReactNode
+}): JSX.Element {
+  return (
+    <div className="flex min-h-[52px] items-center gap-3 px-4 py-3">
+      {Icon && (
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-sm bg-hover text-fg-2" aria-hidden>
+          <Icon className="size-4" />
+        </span>
+      )}
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-[13px] font-medium text-fg">{title}</span>
+        {hint && <span className="text-xs leading-relaxed text-fg-2">{hint}</span>}
+      </div>
+      {children}
+    </div>
+  )
+}
+
+/** 标签在上、控件在下的字段 */
+function Field({ label, hint, children, className }: { label: ReactNode; hint?: ReactNode; children: ReactNode; className?: string }): JSX.Element {
+  return (
+    <div className={cn('flex min-w-0 flex-col gap-2 px-4 py-3', className)}>
+      <span className="text-[13px] font-medium text-fg">{label}</span>
+      {children}
+      {hint && <span className="text-xs leading-relaxed text-fg-2">{hint}</span>}
+    </div>
+  )
+}
+
+/** 开关行：名称即开关的可访问名称 */
+function SwitchRow({
+  icon,
+  title,
+  hint,
+  checked,
+  onChange
+}: {
+  icon?: LucideIcon
+  title: string
+  hint: ReactNode
+  checked: boolean
+  onChange: (v: boolean) => void
+}): JSX.Element {
+  return (
+    <Row icon={icon} title={title} hint={hint}>
+      <Switch aria-label={title} checked={checked} onCheckedChange={onChange} />
+    </Row>
+  )
+}
+
+/** 密钥输入：默认遮挡，右侧按钮切换显示 */
+function SecretInput({
+  value,
+  onChange,
+  onBlur,
+  placeholder,
+  ariaLabel
+}: {
+  value: string
+  onChange: (v: string) => void
+  onBlur: () => void
+  placeholder: string
+  ariaLabel: string
+}): JSX.Element {
+  const [visible, setVisible] = useState(false)
+  return (
+    <div className="relative">
+      <Input
+        type={visible ? 'text' : 'password'}
+        aria-label={ariaLabel}
+        value={value}
+        onChange={(e) => onChange(e.currentTarget.value)}
+        onBlur={onBlur}
+        placeholder={placeholder}
+        className="pr-9"
+        spellCheck={false}
+        autoComplete="off"
+      />
+      <IconButton
+        label={visible ? '隐藏' : '显示'}
+        className="absolute top-0.5 right-0.5"
+        onClick={() => setVisible((v) => !v)}
+      >
+        {visible ? <EyeOff /> : <Eye />}
+      </IconButton>
+    </div>
+  )
+}
+
+function Spinner(): JSX.Element {
+  return <Loader2 className="size-3.5 animate-spin" aria-hidden />
+}
+
+/** 加载骨架：与页面结构同形，避免裸"加载中…" */
+function SettingsSkeleton(): JSX.Element {
+  return (
+    <div className="flex min-h-0 flex-1 gap-6" aria-busy="true" aria-label="正在读取设置">
+      <div className="flex w-[132px] shrink-0 flex-col gap-1.5">
+        {SECTIONS.map((s) => (
+          <Skeleton key={s.key} className="h-8" />
+        ))}
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col gap-3">
+        <Skeleton className="h-5 w-24" />
+        <Skeleton className="h-[136px] rounded-lg" />
+        <Skeleton className="h-[52px] rounded-lg" />
+        <Skeleton className="h-[52px] rounded-lg" />
+      </div>
+      <Skeleton className="h-[300px] w-[300px] shrink-0 rounded-lg max-[1150px]:hidden" />
+    </div>
+  )
+}
+
 export default function SettingsPage(): JSX.Element {
   const [settings, setSettings] = useState<Settings | null>(null)
-  const [tab, setTab] = useState<SettingsTab>('all')
   const [saveFlash, setSaveFlash] = useState(false)
-  const [dataMsg, setDataMsg] = useState('')
   const [vocabList, setVocabList] = useState<VocabItem[] | null>(null)
   const [favCount, setFavCount] = useState<number | null>(null)
   const [captionCacheCount, setCaptionCacheCount] = useState<number | null>(null)
@@ -139,6 +352,18 @@ export default function SettingsPage(): JSX.Element {
   const [appVersion, setAppVersion] = useState('')
   const [updateMsg, setUpdateMsg] = useState('')
   const [updateChecking, setUpdateChecking] = useState(false)
+  // 危险操作确认
+  const [confirmImport, setConfirmImport] = useState(false)
+  const [confirmReset, setConfirmReset] = useState(false)
+  const [confirmRotate, setConfirmRotate] = useState(false)
+  const [syncRotating, setSyncRotating] = useState(false)
+  // 左侧导航：当前分区（滚动联动）
+  const [active, setActive] = useState<SectionKey>('appearance')
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const sectionEls = useRef<Partial<Record<SectionKey, HTMLElement | null>>>({})
+  // 点导航平滑滚动期间不跟随滚动改高亮，滚动停下后恢复
+  const navLockRef = useRef(false)
+  const navUnlockTimerRef = useRef<number | null>(null)
 
   /** 手动检查更新：available 时后台自动下载，就绪后由侧栏图标触发安装 */
   const checkUpdate = async (): Promise<void> => {
@@ -152,7 +377,7 @@ export default function SettingsPage(): JSX.Element {
         ? '发现新版本，正在后台下载；就绪后点侧栏图标重启安装'
         : r === 'latest'
           ? '已是最新版本'
-          : '检查失败：网络异常。可在「网络代理」配置代理后重试'
+          : '检查失败：网络异常。可在下方「网络代理」配置代理后重试'
     )
   }
 
@@ -170,7 +395,7 @@ export default function SettingsPage(): JSX.Element {
       )
       return true
     } catch {
-      setDataMsg('配对码生成失败，请重试')
+      toast.error('配对码生成失败，请重试')
       return false
     }
   }
@@ -179,15 +404,13 @@ export default function SettingsPage(): JSX.Element {
   const startSync = async (): Promise<void> => {
     const r = await api.syncStart()
     if (!r) {
-      setDataMsg('同步服务启动失败（端口被占用或无局域网）')
+      toast.error('同步服务启动失败（端口被占用或无局域网）')
       return
     }
     await showSyncInfo(r)
   }
 
   // 重新生成配对码：旧码立即失效（手机丢失/配对码外泄时用），已配对的手机需重新扫码
-  const [confirmRotate, setConfirmRotate] = useState(false)
-  const [syncRotating, setSyncRotating] = useState(false)
   const rotateSyncToken = async (): Promise<void> => {
     if (syncRotating) return
     setSyncRotating(true)
@@ -197,12 +420,12 @@ export default function SettingsPage(): JSX.Element {
       if (!r) {
         setSyncAddr('')
         setSyncQr('')
-        setDataMsg('旧配对码已作废；同步服务未运行，重新点击「显示手机配对码」获取新码')
+        toast('旧配对码已作废；同步服务未运行，重新点击「显示手机配对码」获取新码')
         return
       }
-      if (await showSyncInfo(r)) setDataMsg('已生成新配对码，旧码已失效：已配对的手机需重新扫码')
+      if (await showSyncInfo(r)) toast.success('已生成新配对码，旧码已失效：已配对的手机需重新扫码')
     } catch {
-      setDataMsg('重新生成配对码失败，请重试')
+      toast.error('重新生成配对码失败，请重试')
     } finally {
       setSyncRotating(false)
     }
@@ -220,7 +443,6 @@ export default function SettingsPage(): JSX.Element {
   // LLM 连通性测试
   const [llmTestState, setLlmTestState] = useState<'idle' | 'testing' | 'ok' | 'fail'>('idle')
   const [llmMs, setLlmMs] = useState(0)
-  const [confirmReset, setConfirmReset] = useState(false)
   // 自定义预设可被点选：override 优先于由 baseUrl 推导的结果
   const [presetOverride, setPresetOverride] = useState<string | null>(null)
 
@@ -278,6 +500,7 @@ export default function SettingsPage(): JSX.Element {
     () => () => {
       flushDrafts()
       if (saveFlashTimerRef.current !== null) window.clearTimeout(saveFlashTimerRef.current)
+      if (navUnlockTimerRef.current !== null) window.clearTimeout(navUnlockTimerRef.current)
     },
     [flushDrafts]
   )
@@ -296,18 +519,81 @@ export default function SettingsPage(): JSX.Element {
     api.appVersion().then((v) => setAppVersion(String(v))).catch(() => {})
   }, [])
 
-  if (!settings) return <div className="page">加载中…</div>
+  /** 平滑滚动期间每次滚动都顺延解锁；停下 150ms 后恢复滚动联动 */
+  const armNavUnlock = (ms: number): void => {
+    if (navUnlockTimerRef.current !== null) window.clearTimeout(navUnlockTimerRef.current)
+    navUnlockTimerRef.current = window.setTimeout(() => {
+      navLockRef.current = false
+      navUnlockTimerRef.current = null
+    }, ms)
+  }
+
+  /** 滚动联动：顶部越过的最后一个分区为当前分区；滚到底时高亮最后一个（"关于"较短，顶不到顶部） */
+  const onScroll = (): void => {
+    if (navLockRef.current) {
+      armNavUnlock(150)
+      return
+    }
+    const el = scrollRef.current
+    if (!el) return
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 4) {
+      setActive(SECTIONS[SECTIONS.length - 1].key)
+      return
+    }
+    const top = el.getBoundingClientRect().top
+    let cur: SectionKey = SECTIONS[0].key
+    for (const s of SECTIONS) {
+      const node = sectionEls.current[s.key]
+      if (node && node.getBoundingClientRect().top - top <= 72) cur = s.key
+    }
+    setActive(cur)
+  }
+
+  /** 点导航：高亮立即切换，内容区平滑滚到该分区顶部 */
+  const jumpTo = (key: SectionKey): void => {
+    setActive(key)
+    const el = scrollRef.current
+    const node = sectionEls.current[key]
+    if (!el || !node) return
+    navLockRef.current = true
+    armNavUnlock(400)
+    const top = el.scrollTop + node.getBoundingClientRect().top - el.getBoundingClientRect().top
+    el.scrollTo?.({ top, behavior: 'smooth' })
+  }
+
+  const saveBadge = (
+    <span
+      aria-live="polite"
+      className={cn(
+        'inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-xs transition-colors duration-150',
+        saveFlash ? 'bg-ok-soft text-ok' : 'bg-hover text-fg-3'
+      )}
+    >
+      {saveFlash ? (
+        <>
+          <Check className="size-3" aria-hidden />
+          已保存
+        </>
+      ) : (
+        '实时保存生效'
+      )}
+    </span>
+  )
+
+  if (!settings) {
+    return (
+      <PageShell v2 fill title="偏好设置" desc="配置外观主题、字幕排版、翻译管道与本地 LLM 大模型推理服务" descActions={saveBadge}>
+        <SettingsSkeleton />
+      </PageShell>
+    )
+  }
 
   const vocabCount = vocabList?.length ?? null
   // 统计卡：已掌握数（满级）+ 今日复习/认识率
   const masteredCount = vocabList
     ? vocabList.filter((v) => (v.reviewLevel ?? 0) >= MASTERED_LEVEL).length
     : null
-  const todayKey = (() => {
-    const d = new Date()
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-  })()
-  const today = stats[todayKey] ?? { reviewed: 0, known: 0 }
+  const today = stats[dayKey(Date.now())] ?? { reviewed: 0, known: 0 }
   const todayStats = {
     reviewed: today.reviewed,
     rate: today.reviewed > 0 ? `${Math.round((today.known / today.reviewed) * 100)}%` : '-'
@@ -319,7 +605,7 @@ export default function SettingsPage(): JSX.Element {
     persist(patch)
   }
 
-  /** 滑杆拖动中：只更新本地预览，松手（onChangeEnd）才写盘，避免每帧一次 IPC + 广播 */
+  /** 滑杆拖动中：只更新本地预览，松手才写盘，避免每帧一次 IPC + 广播 */
   const preview = (patch: SettingsPatch): void => {
     draftRef.current = mergePatch(draftRef.current, patch)
     applyLocal(patch)
@@ -355,27 +641,21 @@ export default function SettingsPage(): JSX.Element {
     })
   }
 
-  const flashDataMsg = (msg: string): void => {
-    setDataMsg(msg)
-    setTimeout(() => setDataMsg(''), 2000)
-  }
-
   const exportData = async (): Promise<void> => {
     const r = await api.dataExport()
-    if (typeof r === 'string') flashDataMsg('已导出')
+    if (typeof r === 'string') toast.success('已导出')
   }
 
   /** 导入成功后数据已整体替换，重载渲染进程让所有页面读新数据 */
   const importData = async (): Promise<void> => {
     const r = await api.dataImport()
     if (r === 'ok') window.location.reload()
-    else if (r === 'invalid') flashDataMsg('文件无效')
+    else if (r === 'invalid') toast.error('文件无效')
   }
 
   const activePresetDerived =
     LLM_PRESETS.find((p) => p.baseUrl === settings.llm.baseUrl)?.key ?? 'custom'
   const activePreset = presetOverride ?? activePresetDerived
-  const show = (key: Exclude<SettingsTab, 'all'>): boolean => tab === 'all' || tab === key
 
   /** 管道测试器：走完整翻译链，显示命中引擎与耗时 */
   const testPipe = async (): Promise<void> => {
@@ -408,582 +688,542 @@ export default function SettingsPage(): JSX.Element {
     }
   }
 
+  // 翻译链：启用的按顺序在前，停用的排在最后
+  const enabledOrder = settings.enabledTranslators.filter((t) => TRANSLATORS.some((x) => x.key === t))
+  const disabledList = TRANSLATORS.map((t) => t.key).filter((k) => !enabledOrder.includes(k))
+  const moveEngine = (key: TranslateSource, dir: -1 | 1): void => {
+    const arr = [...enabledOrder]
+    const i = arr.indexOf(key)
+    const j = i + dir
+    if (i < 0 || j < 0 || j >= arr.length) return
+    ;[arr[i], arr[j]] = [arr[j], arr[i]]
+    update({ enabledTranslators: arr })
+  }
+
+  const sectionRef = (key: SectionKey) => (el: HTMLElement | null) => {
+    sectionEls.current[key] = el
+  }
+
+  const stat = (value: ReactNode, label: string): JSX.Element => (
+    <div className="flex flex-col gap-0.5 rounded-md bg-hover px-3 py-2.5">
+      <span className="text-[18px] leading-tight font-semibold text-fg tabular-nums">{value}</span>
+      <span className="text-xs text-fg-2">{label}</span>
+    </div>
+  )
+
   return (
     <PageShell
+      v2
+      fill
       title="偏好设置"
       desc="配置外观主题、字幕排版、翻译管道与本地 LLM 大模型推理服务"
-      descActions={
-        <>
-          <span className={saveFlash ? 'save-badge flash' : 'save-badge'}>
-            {saveFlash ? '✓ 已保存' : '实时保存生效'}
-          </span>
-          <SegmentedControl
-            size="xs"
-            value={tab}
-            onChange={(v) => setTab(v as SettingsTab)}
-            data={TABS.map((t) => ({ value: t.key, label: t.label }))}
-          />
-        </>
-      }
+      descActions={saveBadge}
+      bodyClassName="flex-row gap-6"
     >
-      <div className="settings-body">
-          {show('appearance') && (
-            <div className="settings-group">
-              <div className="group-head">
-                <span className="group-title">外观与通用偏好</span>
-                <span className="card-note">主题即时生效</span>
-              </div>
-              <section className="settings-card">
-              <div className="field-label">界面主题</div>
-              <div className="theme-cards">
-                {THEMES.map((t) => (
-                  <button
-                    key={t.key}
-                    className={settings.theme === t.key ? 'theme-card selected' : 'theme-card'}
-                    onClick={() => {
-                      applyTheme(t.key, settings.accentColor)
-                      update({ theme: t.key })
-                    }}
-                  >
-                    {settings.theme === t.key && <span className="theme-check">✓</span>}
-                    <span className="theme-card-icon">{t.icon}</span>
-                    <span className="theme-card-name">{t.label}</span>
-                    <span className="theme-card-desc">{t.desc}</span>
-                  </button>
-                ))}
-              </div>
-              <div className="card-divider" />
-              <div className="accent-row">
-                <span className="engine-info">
-                  <span className="engine-name">主题强调色</span>
-                  <span className="engine-hint">影响高亮重点、生词标记与状态提示的主色调</span>
-                </span>
-                <span className="accent-dots">
-                  {ACCENTS.map((a) => (
+      {/* 左侧分区导航：点击平滑定位，滚动时跟随高亮 */}
+      <nav aria-label="设置分区" className="flex w-[132px] shrink-0 flex-col gap-0.5">
+        {SECTIONS.map(({ key, label, icon: Icon }) => (
+          <button
+            key={key}
+            type="button"
+            aria-current={active === key ? 'true' : undefined}
+            onClick={() => jumpTo(key)}
+            className={cn(
+              'flex h-8 items-center gap-2 rounded-sm px-2.5 text-left text-[13px] outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring/50',
+              active === key ? 'bg-brand-soft font-medium text-brand' : 'text-fg-2 hover:bg-hover hover:text-fg'
+            )}
+          >
+            <Icon className="size-4 shrink-0" aria-hidden />
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      {/* 一页连续滚动的设置内容 */}
+      <div
+        ref={scrollRef}
+        onScroll={onScroll}
+        data-testid="settings-scroll"
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto pr-1 [scrollbar-width:thin]"
+      >
+        <Section id="appearance" title="外观" note="主题即时生效" sectionRef={sectionRef('appearance')}>
+          <Card>
+            <Field label="界面主题">
+              <div className="grid grid-cols-3 gap-2" role="group" aria-label="界面主题">
+                {THEMES.map(({ key, label, desc, icon: Icon }) => {
+                  const on = settings.theme === key
+                  return (
                     <button
-                      key={a.key}
-                      className={settings.accentColor === a.key ? 'accent-dot selected' : 'accent-dot'}
-                      style={{ background: a.dot, color: a.dot }}
-                      title={a.label}
+                      key={key}
+                      type="button"
+                      aria-pressed={on}
                       onClick={() => {
-                        applyTheme(settings.theme, a.key)
-                        update({ accentColor: a.key })
+                        applyTheme(key, settings.accentColor)
+                        update({ theme: key })
                       }}
-                    />
-                  ))}
-                </span>
+                      className={cn(
+                        'relative flex flex-col items-start gap-1 rounded-md border px-3 py-2.5 text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring/50',
+                        on ? 'border-brand bg-brand-soft' : 'border-line-2 hover:bg-hover'
+                      )}
+                    >
+                      {on && <Check className="absolute top-2 right-2 size-3.5 text-brand" aria-hidden />}
+                      <Icon className={cn('size-4', on ? 'text-brand' : 'text-fg-2')} aria-hidden />
+                      <span className="text-[13px] font-medium text-fg">{label}</span>
+                      <span className="text-xs text-fg-2">{desc}</span>
+                    </button>
+                  )
+                })}
               </div>
-              <div className="card-divider" />
-              <div className="field-label">取词行为</div>
-              <div className="behavior-row">
-                <span className="behavior-icon">
-                  <VolumeIcon />
-                </span>
-                <span className="engine-info">
-                  <span className="engine-name">查词后自动朗读发音</span>
-                  <span className="engine-hint">翻译弹窗打开即播放单词发音</span>
-                </span>
-                <Switch
-                  checked={settings.autoSpeakOnLookup}
-                  onChange={(e) => update({ autoSpeakOnLookup: e.currentTarget.checked })}
+            </Field>
+            <Row title="主题强调色" hint="影响高亮重点、生词标记与状态提示的主色调">
+              <div className="flex items-center gap-2.5" role="group" aria-label="主题强调色">
+                {ACCENTS.map((a) => {
+                  const on = settings.accentColor === a.key
+                  return (
+                    <Tip key={a.key} label={a.label}>
+                      <button
+                        type="button"
+                        aria-label={a.label}
+                        aria-pressed={on}
+                        onClick={() => {
+                          applyTheme(settings.theme, a.key)
+                          update({ accentColor: a.key })
+                        }}
+                        className="size-[18px] rounded-full outline-offset-2 transition-transform duration-150 hover:scale-110 focus-visible:outline-2"
+                        style={{
+                          background: a.dot,
+                          outline: on ? `2px solid ${a.dot}` : undefined,
+                          outlineOffset: 2
+                        }}
+                      />
+                    </Tip>
+                  )
+                })}
+              </div>
+            </Row>
+            <SwitchRow
+              icon={ImageIcon}
+              title="复习时显示图片释义"
+              hint="优先开源图标，再从 Openverse / Wikimedia 匹配；图片缓存最多 10 MB"
+              checked={settings.reviewImages !== false}
+              onChange={(v) => update({ reviewImages: v })}
+            />
+          </Card>
+        </Section>
+
+        <Section id="caption" title="字幕" note="即时同步至右侧预览" sectionRef={sectionRef('caption')}>
+          <Card title="浮层样式">
+            <div className="grid grid-cols-2 divide-x divide-line">
+              <Field label={`原文字号（${settings.captionFontSize}px）`}>
+                <Slider
+                  aria-label="原文字号"
+                  min={14}
+                  max={32}
+                  step={1}
+                  value={[settings.captionFontSize]}
+                  onValueChange={([v]) => preview({ captionFontSize: v })}
+                  onValueCommit={([v]) => update({ captionFontSize: v })}
                 />
-              </div>
-              <div className="behavior-row">
-                <span className="behavior-icon">
-                  <BookIcon />
-                </span>
-                <span className="engine-info">
-                  <span className="engine-name">查词后自动加入生词本</span>
-                  <span className="engine-hint">翻译成功即收藏，无需再点按钮</span>
-                </span>
-                <Switch
-                  checked={settings.autoCollectWord}
-                  onChange={(e) => update({ autoCollectWord: e.currentTarget.checked })}
+              </Field>
+              <Field label={`中文字号（${settings.captionZhSize}px）`}>
+                <Slider
+                  aria-label="中文字号"
+                  min={12}
+                  max={28}
+                  step={1}
+                  value={[settings.captionZhSize]}
+                  onValueChange={([v]) => preview({ captionZhSize: v })}
+                  onValueCommit={([v]) => update({ captionZhSize: v })}
                 />
-              </div>
-              <div className="behavior-row">
-                <span className="behavior-icon">
-                  <SearchIcon />
-                </span>
-                <span className="engine-info">
-                  <span className="engine-name">悬停取词</span>
-                  <span className="engine-hint">鼠标悬停字幕单词 300ms 自动弹出翻译，扫过不触发</span>
-                </span>
-                <Switch
-                  checked={settings.hoverTranslate}
-                  onChange={(e) => update({ hoverTranslate: e.currentTarget.checked })}
+              </Field>
+            </div>
+            <div className="grid grid-cols-2 divide-x divide-line">
+              <Field label="英文字幕字重">
+                <Segmented
+                  ariaLabel="英文字幕字重"
+                  value={String(settings.captionWeight)}
+                  onChange={(v) => update({ captionWeight: Number(v) })}
+                  options={WEIGHTS}
                 />
-              </div>
-              <div className="behavior-row">
-                <span className="behavior-icon" aria-hidden="true">🖼️</span>
-                <span className="engine-info">
-                  <span className="engine-name">复习时显示图片释义</span>
-                  <span className="engine-hint">优先开源图标，再从 Openverse / Wikimedia 匹配；图片缓存最多 10 MB</span>
-                </span>
-                <Switch
-                  checked={settings.reviewImages !== false}
-                  onChange={(e) => update({ reviewImages: e.currentTarget.checked })}
+              </Field>
+              <Field label={`浮层背景透明度（${Math.round(settings.captionOpacity * 100)}%）`}>
+                <Slider
+                  aria-label="浮层背景透明度"
+                  min={0.2}
+                  max={1}
+                  step={0.05}
+                  value={[settings.captionOpacity]}
+                  onValueChange={([v]) => preview({ captionOpacity: v })}
+                  onValueCommit={([v]) => update({ captionOpacity: v })}
                 />
-              </div>
-              <div className="card-divider" />
-              <PasswordInput
-                label="OpenSubtitles API Key"
-                labelProps={{ className: 'field-label' }}
+              </Field>
+            </div>
+            <div className="grid grid-cols-2 divide-x divide-line">
+              <Field label="字体族">
+                <Select
+                  ariaLabel="字体族"
+                  value={settings.captionFont}
+                  onChange={(v) => update({ captionFont: v })}
+                  options={CAPTION_FONTS.map((f) => ({ value: f.key, label: f.label }))}
+                />
+              </Field>
+              <Field label="浮层边框质感">
+                <Select
+                  ariaLabel="浮层边框质感"
+                  value={settings.captionTexture}
+                  onChange={(v) => update({ captionTexture: v })}
+                  options={TEXTURES}
+                />
+              </Field>
+            </div>
+            <SwitchRow
+              title="文字阴影"
+              hint="复杂画面背景下提升字幕可读性"
+              checked={settings.captionShadow}
+              onChange={(v) => update({ captionShadow: v })}
+            />
+            <Row
+              icon={LocateFixed}
+              title="字幕位置"
+              hint={
+                settings.captionPosition
+                  ? '观看页拖动过字幕浮层；恢复后回到画面底部居中'
+                  : '当前在默认位置（画面底部居中）；观看页可拖动浮层改位置'
+              }
+            >
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={!settings.captionPosition}
+                onClick={() => {
+                  update({ captionPosition: null })
+                  toast.success('字幕位置已恢复默认')
+                }}
+              >
+                <RotateCcw />
+                恢复默认位置
+              </Button>
+            </Row>
+          </Card>
+          <Card title="取词行为">
+            <SwitchRow
+              icon={MousePointer2}
+              title="悬停取词"
+              hint="鼠标悬停字幕单词 300ms 自动弹出翻译，扫过不触发"
+              checked={settings.hoverTranslate}
+              onChange={(v) => update({ hoverTranslate: v })}
+            />
+            <SwitchRow
+              icon={Volume2}
+              title="查词后自动朗读发音"
+              hint="翻译弹窗打开即播放单词发音"
+              checked={settings.autoSpeakOnLookup}
+              onChange={(v) => update({ autoSpeakOnLookup: v })}
+            />
+            <SwitchRow
+              icon={BookPlus}
+              title="查词后自动加入生词本"
+              hint="翻译成功即收藏，无需再点按钮"
+              checked={settings.autoCollectWord}
+              onChange={(v) => update({ autoCollectWord: v })}
+            />
+          </Card>
+          <Card title="本地视频字幕">
+            <Field label="OpenSubtitles API Key" hint="用于按本地视频文件 Hash 搜索英文字幕；视频文件不会上传">
+              <SecretInput
+                ariaLabel="OpenSubtitles API Key"
                 value={settings.openSubtitlesApiKey ?? ''}
-                onChange={(e) => edit({ openSubtitlesApiKey: e.currentTarget.value })}
+                onChange={(v) => edit({ openSubtitlesApiKey: v })}
                 onBlur={flushDrafts}
                 placeholder="在 opensubtitles.com 的 API Consumers 页面创建"
-                description="用于按本地视频文件 Hash 搜索英文字幕；视频文件不会上传"
               />
-              <div className="card-divider" />
-              <div className="field-label">网络代理</div>
-              <TextInput
-                value={settings.proxy ?? ''}
-                onChange={(e) => edit({ proxy: e.currentTarget.value })}
-                onBlur={flushDrafts}
-                placeholder="留空 = 直连/跟随系统；例如 127.0.0.1:7890 或 socks5://127.0.0.1:1080"
-                description="访问 YouTube 需要自备网络环境时，在此配置代理（保存即时生效）"
-              />
-              </section>
-            </div>
-          )}
+            </Field>
+          </Card>
+        </Section>
 
-          {show('translate') && (
-            <div className="settings-group">
-              <div className="group-head">
-                <span className="group-title">翻译管道与回退策略</span>
-                <span className="card-note">按序号自上而下逐级回退</span>
-              </div>
-              <section className="settings-card">
-              <div className="pipe">
-                <span className="pipe-chip">
-                  <b>1</b> 本地离线词典
-                </span>
-                <span className="pipe-arrow">→</span>
-                <span className="pipe-chip">
-                  <b>2</b> Google 翻译
-                </span>
-                <span className="pipe-arrow">→</span>
-                <span className="pipe-chip">
-                  <b>3</b> LLM 大模型 API
-                </span>
-              </div>
-              {(() => {
-                const enabledOrder = settings.enabledTranslators.filter((t) =>
-                  TRANSLATORS.some((x) => x.key === t)
-                )
-                const disabledList = TRANSLATORS.map((t) => t.key).filter(
-                  (k) => !enabledOrder.includes(k)
-                )
-                const moveEngine = (key: TranslateSource, dir: -1 | 1): void => {
-                  const arr = [...enabledOrder]
-                  const i = arr.indexOf(key)
-                  const j = i + dir
-                  if (i < 0 || j < 0 || j >= arr.length) return
-                  ;[arr[i], arr[j]] = [arr[j], arr[i]]
-                  update({ enabledTranslators: arr })
-                }
-                return [...enabledOrder, ...disabledList].map((key) => {
-                  const t = TRANSLATORS.find((x) => x.key === key)!
-                  const idx = enabledOrder.indexOf(key)
-                  const enabled = idx >= 0
-                  return (
-                    <div key={key} className={enabled ? 'engine-row' : 'engine-row off'}>
-                      <span className="engine-num">{enabled ? idx + 1 : '–'}</span>
-                      <span className="engine-info">
-                        <span className="engine-name">{t.label}</span>
-                        <span className="engine-hint">{t.hint}</span>
-                      </span>
-                      {enabled && (
-                        <span className="engine-arrows">
-                          <ActionIcon
-                            variant="subtle"
-                            size="sm"
-                            title="上移"
-                            disabled={idx === 0}
-                            onClick={() => moveEngine(key, -1)}
-                          >
-                            ↑
-                          </ActionIcon>
-                          <ActionIcon
-                            variant="subtle"
-                            size="sm"
-                            title="下移"
-                            disabled={idx === enabledOrder.length - 1}
-                            onClick={() => moveEngine(key, 1)}
-                          >
-                            ↓
-                          </ActionIcon>
-                        </span>
-                      )}
-                      <Switch checked={enabled} onChange={() => toggle(key)} />
-                    </div>
-                  )
-                })
-              })()}
-              <div className="card-divider" />
-              <div className="field-label">管道测试</div>
-              <div className="pipe-test">
-                <TextInput
+        <Section id="translate" title="翻译" note="按序号自上而下逐级回退" sectionRef={sectionRef('translate')}>
+          <Card>
+            {/* 当前生效的回退链：随启停与排序实时变化 */}
+            <div className="flex flex-wrap items-center gap-1.5 px-4 py-3" aria-label="当前翻译链">
+              {enabledOrder.length === 0 ? (
+                <span className="text-xs text-danger">没有启用任何翻译引擎，查词将无法翻译</span>
+              ) : (
+                enabledOrder.map((key, i) => (
+                  <span key={key} className="flex items-center gap-1.5">
+                    {i > 0 && <ArrowRight className="size-3.5 text-fg-3" aria-hidden />}
+                    <span className="inline-flex h-6 items-center gap-1.5 rounded-full bg-hover px-2.5 text-xs text-fg">
+                      <b className="font-semibold text-brand tabular-nums">{i + 1}</b>
+                      {TRANSLATORS.find((t) => t.key === key)?.label}
+                    </span>
+                  </span>
+                ))
+              )}
+            </div>
+            {[...enabledOrder, ...disabledList].map((key) => {
+              const t = TRANSLATORS.find((x) => x.key === key)!
+              const idx = enabledOrder.indexOf(key)
+              const enabled = idx >= 0
+              return (
+                <div key={key} className="flex min-h-[52px] items-center gap-3 px-4 py-3">
+                  <span
+                    className={cn(
+                      'flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold tabular-nums',
+                      enabled ? 'bg-brand-soft text-brand' : 'bg-hover text-fg-3'
+                    )}
+                  >
+                    {enabled ? idx + 1 : '–'}
+                  </span>
+                  <div className={cn('flex min-w-0 flex-1 flex-col gap-0.5', !enabled && 'opacity-60')}>
+                    <span className="text-[13px] font-medium text-fg">{t.label}</span>
+                    <span className="text-xs text-fg-2">{t.hint}</span>
+                  </div>
+                  {enabled && (
+                    <span className="flex items-center gap-0.5">
+                      <IconButton label="上移" disabled={idx === 0} onClick={() => moveEngine(key, -1)}>
+                        <ChevronUp />
+                      </IconButton>
+                      <IconButton
+                        label="下移"
+                        disabled={idx === enabledOrder.length - 1}
+                        onClick={() => moveEngine(key, 1)}
+                      >
+                        <ChevronDown />
+                      </IconButton>
+                    </span>
+                  )}
+                  <Switch aria-label={t.label} checked={enabled} onCheckedChange={() => toggle(key)} />
+                </div>
+              )
+            })}
+            <Field label="管道测试">
+              <form
+                className="flex gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void testPipe()
+                }}
+              >
+                <Input
+                  aria-label="管道测试文本"
                   value={pipeText}
                   onChange={(e) => setPipeText(e.currentTarget.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && void testPipe()}
                   placeholder="输入单词或句子，回车测试"
-                  style={{ flex: 1 }}
                 />
-                <Button variant="light" loading={pipeTesting} onClick={() => void testPipe()}>
+                <Button type="submit" size="sm" variant="secondary" disabled={pipeTesting || !pipeText.trim()}>
+                  {pipeTesting && <Spinner />}
                   测试
                 </Button>
-              </div>
+              </form>
               {pipeResult && (
-                <div className="pipe-result">
-                  <div className="pipe-result-meta">
+                <div className="flex flex-col gap-1 rounded-md bg-hover px-3 py-2.5">
+                  <span className="text-xs text-fg-3">
                     命中引擎：{pipeResult.source} · {pipeResult.ms}ms
-                  </div>
-                  <div className="pipe-result-text">{pipeResult.translation}</div>
+                  </span>
+                  <span className="text-[13px] text-fg">{pipeResult.translation}</span>
                 </div>
               )}
-              <div className="card-divider" />
-              <div className="field-label">跟读脚本生成策略</div>
-              <Select
-                value={settings.shadowingStrategy}
-                onChange={(v) =>
-                  v && update({ shadowingStrategy: v as ShadowingStrategy })
-                }
-                data={[
-                  { value: 'llm-fallback', label: 'LLM 优先，本地规则兜底（推荐）' },
-                  { value: 'llm-only', label: '仅 LLM（质量最佳，需配置 API）' },
-                  { value: 'rules-only', label: '仅本地规则（免费离线，质量较低）' },
-                  { value: 'raw', label: '直接使用字幕（不提炼，保留完整语境）' }
-                ]}
-                allowDeselect={false}
-              />
-              <div className="card-divider" />
-              <div className="behavior-row">
-                <span className="engine-info">
-                  <span className="engine-name">收藏难度用 LLM 精估</span>
-                  <span className="engine-hint">
-                    关闭时用离线词频估算（免费即时）；开启后收藏视频时自动调用 LLM 定级（花 token 更准）
-                  </span>
-                </span>
-                <Switch
-                  checked={settings.levelEstimator === 'llm'}
-                  onChange={(e) =>
-                    update({ levelEstimator: e.currentTarget.checked ? 'llm' : 'freq' })
+            </Field>
+          </Card>
+        </Section>
+
+        <Section id="llm" title="LLM" note="支持 OpenAI 兼容协议" sectionRef={sectionRef('llm')}>
+          <Card title="模型配置">
+            <Field
+              label="服务商预设"
+              hint={activePreset !== 'custom' ? LLM_PRESETS.find((p) => p.key === activePreset)?.hint : undefined}
+            >
+              <div className="grid grid-cols-4 gap-2" role="group" aria-label="服务商预设">
+                {[...LLM_PRESETS.map((p) => ({ key: p.key, label: p.label, model: p.model })), { key: 'custom', label: '自定义', model: 'custom model' }].map(
+                  (p) => {
+                    const on = activePreset === p.key
+                    const card = (
+                      <button
+                        key={p.key}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => (p.key === 'custom' ? setPresetOverride('custom') : applyPreset(p.key))}
+                        className={cn(
+                          'relative flex min-w-0 flex-col items-start gap-0.5 rounded-md border px-3 py-2 text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring/50',
+                          on ? 'border-brand bg-brand-soft' : 'border-line-2 hover:bg-hover'
+                        )}
+                      >
+                        {on && <Check className="absolute top-2 right-2 size-3.5 text-brand" aria-hidden />}
+                        <span className="text-[13px] font-medium text-fg">{p.label}</span>
+                        <span className="max-w-full truncate text-xs text-fg-2">{p.model}</span>
+                      </button>
+                    )
+                    return p.key === 'custom' ? (
+                      <Tip key={p.key} label="手动填写下方字段">
+                        {card}
+                      </Tip>
+                    ) : (
+                      card
+                    )
                   }
-                />
+                )}
               </div>
-              <div className="behavior-row">
-                <span className="engine-info">
-                  <span className="engine-name">自动标签 LLM 兜底</span>
-                  <span className="engine-hint">
-                    收藏时始终先按 YouTube 官方分类自动打标签（免费）；此开关只控制映射不上时是否用 LLM 判断（需已配置）
-                  </span>
-                </span>
-                <Switch
-                  checked={settings.autoTag}
-                  onChange={(e) => update({ autoTag: e.currentTarget.checked })}
-                />
-              </div>
-              </section>
-            </div>
-          )}
-
-          {show('caption') && (
-            <div className="settings-group">
-              <div className="group-head">
-                <span className="group-title">字幕排版</span>
-                <span className="card-note">即时同步至右侧舞台</span>
-              </div>
-              <section className="settings-card">
-              <div className="field-2col">
-                <div>
-                  <div className="field-label">原文字号（{settings.captionFontSize}px）</div>
-                  <Slider
-                    min={14}
-                    max={32}
-                    step={1}
-                    value={settings.captionFontSize}
-                    onChange={(v) => preview({ captionFontSize: v })}
-                    onChangeEnd={(v) => update({ captionFontSize: v })}
-                    label={(v) => `${v}px`}
-                  />
-                </div>
-                <div>
-                  <div className="field-label">中文字号（{settings.captionZhSize}px）</div>
-                  <Slider
-                    min={12}
-                    max={28}
-                    step={1}
-                    value={settings.captionZhSize}
-                    onChange={(v) => preview({ captionZhSize: v })}
-                    onChangeEnd={(v) => update({ captionZhSize: v })}
-                    label={(v) => `${v}px`}
-                  />
-                </div>
-              </div>
-              <div className="field-2col">
-                <div>
-                  <div className="field-label">英文字幕字重</div>
-                  <SegmentedControl
-                    value={String(settings.captionWeight)}
-                    onChange={(v) => update({ captionWeight: Number(v) })}
-                    data={WEIGHTS}
-                    fullWidth
-                  />
-                </div>
-                <div>
-                  <div className="field-label">
-                    浮层背景透明度（{Math.round(settings.captionOpacity * 100)}%）
-                  </div>
-                  <Slider
-                    min={0.2}
-                    max={1}
-                    step={0.05}
-                    value={settings.captionOpacity}
-                    onChange={(v) => preview({ captionOpacity: v })}
-                    onChangeEnd={(v) => update({ captionOpacity: v })}
-                    label={(v) => `${Math.round(v * 100)}%`}
-                  />
-                </div>
-              </div>
-              <div className="field-2col">
-                <div>
-                  <div className="field-label">字体族</div>
-                  <Select
-                    value={settings.captionFont}
-                    onChange={(v) => v && update({ captionFont: v })}
-                    data={CAPTION_FONTS.map((f) => ({ value: f.key, label: f.label }))}
-                    allowDeselect={false}
-                  />
-                </div>
-                <div>
-                  <div className="field-label">浮层边框质感</div>
-                  <Select
-                    value={settings.captionTexture}
-                    onChange={(v) =>
-                      v && update({ captionTexture: v as CaptionTexture })
-                    }
-                    data={[
-                      { value: 'solid', label: '纯色（默认）' },
-                      { value: 'glass', label: '毛玻璃' },
-                      { value: 'none', label: '无边框纯文字' }
-                    ]}
-                    allowDeselect={false}
-                  />
-                </div>
-              </div>
-              <div className="behavior-row">
-                <span className="engine-info">
-                  <span className="engine-name">文字阴影</span>
-                  <span className="engine-hint">复杂画面背景下提升字幕可读性</span>
-                </span>
-                <Switch
-                  checked={settings.captionShadow}
-                  onChange={(e) => update({ captionShadow: e.currentTarget.checked })}
-                />
-              </div>
-              </section>
-            </div>
-          )}
-
-          {show('llm') && (
-            <div className="settings-group">
-              <div className="group-head">
-                <span className="group-title">大模型配置（LLM API）</span>
-                <span className="card-note">支持 OpenAI 兼容协议</span>
-              </div>
-              <section className="settings-card">
-              <div className="field-label">服务商预设</div>
-              <div className="preset-grid">
-                {LLM_PRESETS.map((p) => (
-                  <button
-                    key={p.key}
-                    className={activePreset === p.key ? 'preset-card active' : 'preset-card'}
-                    onClick={() => applyPreset(p.key)}
-                  >
-                    <span className="preset-name">{p.label}</span>
-                    <span className="preset-model">{p.model}</span>
-                    {activePreset === p.key && <span className="preset-check">✓</span>}
-                  </button>
-                ))}
-                <button
-                  className={activePreset === 'custom' ? 'preset-card active' : 'preset-card'}
-                  onClick={() => setPresetOverride('custom')}
-                  title="手动填写下方字段"
-                >
-                  <span className="preset-name">自定义</span>
-                  <span className="preset-model">custom model</span>
-                  {activePreset === 'custom' && <span className="preset-check">✓</span>}
-                </button>
-              </div>
-              {activePreset !== 'custom' && (
-                <div className="preset-hint">{LLM_PRESETS.find((p) => p.key === activePreset)?.hint}</div>
-              )}
-              <div className="card-divider" />
-              <div className="field-2col">
-                <TextInput
-                  label="Base URL"
-                  labelProps={{ className: 'field-label' }}
+            </Field>
+            <div className="grid grid-cols-2 divide-x divide-line">
+              <Field label="Base URL">
+                <Input
+                  aria-label="Base URL"
                   value={settings.llm.baseUrl}
-                  onChange={(e) =>
-                    edit({ llm: { baseUrl: e.currentTarget.value } })
-                  }
+                  onChange={(e) => edit({ llm: { baseUrl: e.currentTarget.value } })}
                   onBlur={flushDrafts}
                   placeholder="https://api.openai.com/v1"
+                  spellCheck={false}
                 />
-                <TextInput
-                  label="模型"
-                  labelProps={{ className: 'field-label' }}
+              </Field>
+              <Field label="模型">
+                <Input
+                  aria-label="模型"
                   value={settings.llm.model}
-                  onChange={(e) =>
-                    edit({ llm: { model: e.currentTarget.value } })
-                  }
+                  onChange={(e) => edit({ llm: { model: e.currentTarget.value } })}
                   onBlur={flushDrafts}
                   placeholder="gpt-4o-mini"
+                  spellCheck={false}
                 />
-              </div>
-              <PasswordInput
-                label="API Key"
-                labelProps={{ className: 'field-label' }}
+              </Field>
+            </div>
+            <Field label="API Key">
+              <SecretInput
+                ariaLabel="API Key"
                 value={settings.llm.apiKey}
-                onChange={(e) =>
-                  edit({ llm: { apiKey: e.currentTarget.value } })
-                }
+                onChange={(v) => edit({ llm: { apiKey: v } })}
                 onBlur={flushDrafts}
                 placeholder="sk-..."
               />
-              <div className="card-divider" />
-              <div className="llm-test-row">
-                <Button
-                  variant="light"
-                  loading={llmTestState === 'testing'}
-                  onClick={() => void runLlmTest()}
-                >
-                  测试接口连通性
-                </Button>
-                {llmTestState === 'ok' && (
-                  <span className="llm-test-ok">连接正常 · {llmMs}ms</span>
-                )}
-                {llmTestState === 'fail' && (
-                  <span className="llm-test-fail">连接失败，请检查配置与网络</span>
-                )}
-              </div>
-              </section>
+            </Field>
+            <div className="flex items-center gap-3 px-4 py-3">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={llmTestState === 'testing'}
+                onClick={() => void runLlmTest()}
+              >
+                {llmTestState === 'testing' && <Spinner />}
+                测试接口连通性
+              </Button>
+              {llmTestState === 'ok' && <span className="text-xs text-ok">连接正常 · {llmMs}ms</span>}
+              {llmTestState === 'fail' && <span className="text-xs text-danger">连接失败，请检查配置与网络</span>}
             </div>
-          )}
+          </Card>
+          <Card title="用到 LLM 的功能">
+            <Row title="跟读脚本生成策略" hint="收藏页生成跟读脚本时使用">
+              <Select
+                ariaLabel="跟读脚本生成策略"
+                className="w-[260px]"
+                value={settings.shadowingStrategy}
+                onChange={(v) => update({ shadowingStrategy: v })}
+                options={SHADOWING_STRATEGIES}
+              />
+            </Row>
+            <SwitchRow
+              title="收藏难度用 LLM 精估"
+              hint="关闭时用离线词频估算（免费即时）；开启后收藏视频时自动调用 LLM 定级（花 token 更准）"
+              checked={settings.levelEstimator === 'llm'}
+              onChange={(v) => update({ levelEstimator: v ? 'llm' : 'freq' })}
+            />
+            <SwitchRow
+              title="自动标签 LLM 兜底"
+              hint="收藏时始终先按 YouTube 官方分类自动打标签（免费）；此开关只控制映射不上时是否用 LLM 判断（需已配置）"
+              checked={settings.autoTag}
+              onChange={(v) => update({ autoTag: v })}
+            />
+          </Card>
+        </Section>
 
-          {show('data') && (
-            <div className="settings-group">
-              <div className="group-head">
-                <span className="group-title">数据维护与同步</span>
-                <span className="card-note">支持 JSON 备份与 CSV 生词导出</span>
-              </div>
-              <section className="settings-card">
-              <div className="stat-grid">
-                <div className="stat-tile">
-                  <div className="stat-num">{vocabCount ?? '-'}</div>
-                  <div className="stat-label">生词积累（词）</div>
-                </div>
-                <div className="stat-tile">
-                  <div className="stat-num">{masteredCount ?? '-'}</div>
-                  <div className="stat-label">已掌握（词）</div>
-                </div>
-                <div className="stat-tile">
-                  <div className="stat-num">{todayStats.reviewed}</div>
-                  <div className="stat-label">今日复习（次）</div>
-                </div>
-                <div className="stat-tile">
-                  <div className="stat-num">{todayStats.rate}</div>
-                  <div className="stat-label">今日认识率</div>
-                </div>
-                <div className="stat-tile">
-                  <div className="stat-num">{favCount ?? '-'}</div>
-                  <div className="stat-label">精读收藏（部）</div>
-                </div>
-                <div className="stat-tile">
-                  <div className="stat-num">{captionCacheCount ?? '-'}</div>
-                  <div className="stat-label">字幕缓存（部）</div>
-                </div>
-                <div className="stat-tile">
-                  <div className="stat-num">
-                    {visualCacheBytes === null ? '-' : `${(visualCacheBytes / 1048576).toFixed(1)} MB`}
-                  </div>
-                  <div className="stat-label">生词图片缓存</div>
-                </div>
-              </div>
-              <div className="card-divider" />
-              <div className="data-row">
-                <Button variant="default" onClick={() => void exportData()}>
+        <Section id="data" title="数据" note="支持 JSON 备份与 CSV 生词导出" sectionRef={sectionRef('data')}>
+          <Card>
+            <div className="grid grid-cols-4 gap-2 px-4 py-3">
+              {stat(vocabCount ?? '-', '生词积累（词）')}
+              {stat(masteredCount ?? '-', '已掌握（词）')}
+              {stat(todayStats.reviewed, '今日复习（次）')}
+              {stat(todayStats.rate, '今日认识率')}
+              {stat(favCount ?? '-', '精读收藏（部）')}
+              {stat(captionCacheCount ?? '-', '字幕缓存（部）')}
+              {stat(visualCacheBytes === null ? '-' : `${(visualCacheBytes / 1048576).toFixed(1)} MB`, '生词图片缓存')}
+            </div>
+            <Row title="备份与恢复" hint="备份不含 API Key 和账号登录信息；生词 CSV 导出在生词本页面工具条">
+              <div className="flex shrink-0 gap-2">
+                <Button size="sm" variant="secondary" onClick={() => void exportData()}>
+                  <Download />
                   导出数据（JSON）
                 </Button>
-                <Button
-                  variant="default"
-                  title="从备份文件恢复（导入后自动重载）"
-                  onClick={() => void importData()}
-                >
-                  导入数据
-                </Button>
-                <Button
-                  variant="default"
-                  title="清空本地字幕缓存（不影响生词/收藏），下次打开视频会重新抓取"
-                  onClick={() =>
-                    void api.captionsClearCache().then(() => {
-                      setCaptionCacheCount(0)
-                      setDataMsg('字幕缓存已清除')
-                    })
-                  }
-                >
-                  清除字幕缓存
-                </Button>
-                <Button
-                  variant="default"
-                  title="清空可重建的图片释义缓存，不影响生词和复习进度"
-                  onClick={() =>
-                    void api.vocabVisualCacheClear().then(() => {
-                      setVisualCacheBytes(0)
-                      setDataMsg('生词图片缓存已清除')
-                    })
-                  }
-                >
-                  清除图片缓存
-                </Button>
-                {dataMsg && <span className="saved-hint">{dataMsg}</span>}
-              </div>
-              {/* 手机同步：局域网服务 + 一次性配对码；保存的配对信息可跨重启复用 */}
-              <div className="data-row">
-                {!syncAddr ? (
-                  <Button variant="default" onClick={() => void startSync()}>
-                    显示手机配对码
+                <Tip label="从备份文件恢复（导入后自动重载）">
+                  <Button size="sm" variant="secondary" onClick={() => setConfirmImport(true)}>
+                    <Upload />
+                    导入数据
                   </Button>
-                ) : (
-                  <>
-                    <div className="saved-hint">
-                      手机打开「与电脑同步」→「扫码配对」，并确保两台设备在同一 WiFi。
-                      <div><code>{syncAddr}</code></div>
-                      {syncQr && <img src={syncQr} alt="手机同步配对码" width={180} height={180} />}
-                    </div>
-                    {!confirmRotate ? (
-                      <Button
-                        variant="default"
-                        title="作废当前配对码并生成新码（手机丢失或配对码外泄时使用）"
-                        onClick={() => setConfirmRotate(true)}
-                      >
+                </Tip>
+              </div>
+            </Row>
+            <Row title="缓存" hint="只清可重建的缓存，生词、收藏和复习进度不受影响">
+              <div className="flex shrink-0 gap-2">
+                <Tip label="清空本地字幕缓存（不影响生词/收藏），下次打开视频会重新抓取">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      void api.captionsClearCache().then(() => {
+                        setCaptionCacheCount(0)
+                        toast.success('字幕缓存已清除')
+                      })
+                    }
+                  >
+                    <Trash2 />
+                    清除字幕缓存
+                  </Button>
+                </Tip>
+                <Tip label="清空可重建的图片释义缓存，不影响生词和复习进度">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      void api.vocabVisualCacheClear().then(() => {
+                        setVisualCacheBytes(0)
+                        toast.success('生词图片缓存已清除')
+                      })
+                    }
+                  >
+                    <ImageOff />
+                    清除图片缓存
+                  </Button>
+                </Tip>
+              </div>
+            </Row>
+            {/* 手机同步：局域网服务 + 一次性配对码；保存的配对信息可跨重启复用 */}
+            <Row icon={QrCode} title="手机同步" hint="手机打开「与电脑同步」→「扫码配对」，并确保两台设备在同一 WiFi。">
+              {!syncAddr && (
+                <Button size="sm" variant="secondary" onClick={() => void startSync()}>
+                  显示手机配对码
+                </Button>
+              )}
+            </Row>
+            {syncAddr && (
+              <div className="flex items-start gap-4 px-4 py-3">
+                <div className="flex size-[180px] shrink-0 items-center justify-center rounded-md bg-white p-1.5">
+                  {syncQr ? (
+                    <img src={syncQr} alt="手机同步配对码" width={168} height={168} />
+                  ) : (
+                    <Skeleton className="size-[168px] bg-black/10" />
+                  )}
+                </div>
+                <div className="flex min-w-0 flex-1 flex-col gap-3">
+                  <div className="flex flex-col gap-1">
+                    <span className="text-xs text-fg-3">同步服务地址</span>
+                    <code className="text-[13px] text-fg select-all">{syncAddr}</code>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Tip label="作废当前配对码并生成新码（手机丢失或配对码外泄时使用）">
+                      <Button size="sm" variant="secondary" disabled={syncRotating} onClick={() => setConfirmRotate(true)}>
+                        {syncRotating ? <Spinner /> : <RefreshCw />}
                         重新生成配对码
                       </Button>
-                    ) : (
-                      <span className="reset-confirm">
-                        旧配对码将立即失效，已配对的手机需要重新扫码。确定？
-                        <Button color="red" loading={syncRotating} onClick={() => void rotateSyncToken()}>
-                          确认重新生成
-                        </Button>
-                        <Button variant="default" onClick={() => setConfirmRotate(false)}>
-                          取消
-                        </Button>
-                      </span>
-                    )}
+                    </Tip>
                     <Button
-                      variant="subtle"
+                      size="sm"
+                      variant="ghost"
                       onClick={() => {
                         void api.syncStop()
                         setSyncAddr('')
@@ -991,91 +1231,91 @@ export default function SettingsPage(): JSX.Element {
                         setConfirmRotate(false)
                       }}
                     >
+                      <X />
                       关闭
                     </Button>
-                  </>
-                )}
+                  </div>
+                </div>
               </div>
-              {/* 应用更新：手动检查入口；失败只给文案不自动跳浏览器，发布页链接需用户显式点击 */}
-              <div className="data-row">
-                <Button
-                  variant="default"
-                  loading={updateChecking}
-                  onClick={() => void checkUpdate()}
-                >
+            )}
+            <Row title="恢复默认设置" hint="所有设置项回到初始值；生词、收藏和学习记录不受影响">
+              <Button size="sm" variant="ghost" className="text-danger hover:bg-danger-soft hover:text-danger" onClick={() => setConfirmReset(true)}>
+                <RotateCcw />
+                恢复默认设置
+              </Button>
+            </Row>
+          </Card>
+        </Section>
+
+        <Section id="about" title="关于" note="版本与网络" sectionRef={sectionRef('about')}>
+          <Card>
+            <Row title="YTenSUB" hint={appVersion ? `当前版本 v${appVersion}` : '当前版本 -'}>
+              <div className="flex shrink-0 gap-2">
+                <Button size="sm" variant="secondary" disabled={updateChecking} onClick={() => void checkUpdate()}>
+                  {updateChecking ? <Spinner /> : <RefreshCw />}
                   检查更新{appVersion ? `（当前 v${appVersion}）` : ''}
                 </Button>
-                {updateMsg && <span className="saved-hint">{updateMsg}</span>}
-                <Button
-                  variant="subtle"
-                  title="用浏览器手动下载最新安装包"
-                  onClick={() => api.updateOpenReleases()}
-                >
-                  发布页手动下载
-                </Button>
-              </div>
-              {/* 危险操作：原地两段确认，不弹系统对话框 */}
-              <div className="data-row danger-zone">
-                {!confirmReset ? (
-                  <Button variant="subtle" color="red" onClick={() => setConfirmReset(true)}>
-                    恢复默认设置
+                <Tip label="用浏览器手动下载最新安装包">
+                  <Button size="sm" variant="ghost" onClick={() => api.updateOpenReleases()}>
+                    <ExternalLink />
+                    发布页手动下载
                   </Button>
-                ) : (
-                  <span className="reset-confirm">
-                    确定恢复默认设置？（生词/收藏不受影响）
-                    <Button
-                      color="red"
-                      onClick={() => {
-                        void api.settingsSet(DEFAULT_SETTINGS).then(() => window.location.reload())
-                      }}
-                    >
-                      确认重置
-                    </Button>
-                    <Button variant="default" onClick={() => setConfirmReset(false)}>
-                      取消
-                    </Button>
-                  </span>
-                )}
+                </Tip>
               </div>
-              <div className="card-footnote">生词 CSV 导出在生词本页面工具条</div>
-              </section>
-            </div>
-          )}
-        {/* 右侧实时预览舞台：字幕设置即时渲染；固定在第 1 行与首个分区卡片对齐 */}
-        <aside className="settings-stage">
-          <div className="group-head">
-            <span className="group-title">字幕预览舞台</span>
-            <span className="card-note">LIVE PREVIEW</span>
-          </div>
-          <div className="stage-card">
-            <div className="stage-screen">
-              {/* 真实字幕浮层组件：文本固定，悬停/点词/翻译弹窗与浏览页行为一致 */}
-              <CaptionOverlay
-                cues={SAMPLE_CUES}
-                time={1}
-                opacity={settings.captionOpacity}
-                fontSize={settings.captionFontSize}
-                zhSize={settings.captionZhSize}
-                fontFamily={captionFontCss(settings.captionFont)}
-                weight={settings.captionWeight}
-                shadow={settings.captionShadow}
-                texture={settings.captionTexture}
-                showZh
-                zhLines={SAMPLE_ZH}
-                knownWords={knownWords}
-                onWordSelect={setSelection}
-                onCaptionEnter={noop}
-                onCaptionLeave={noop}
-                inline
+            </Row>
+            {updateMsg && (
+              <div role="status" className="px-4 py-2.5 text-xs text-fg-2">
+                {updateMsg}
+              </div>
+            )}
+            <Field label="网络代理" hint="访问 YouTube 需要自备网络环境时，在此配置代理（保存即时生效）">
+              <Input
+                aria-label="网络代理"
+                value={settings.proxy ?? ''}
+                onChange={(e) => edit({ proxy: e.currentTarget.value })}
+                onBlur={flushDrafts}
+                placeholder="留空 = 直连/跟随系统；例如 127.0.0.1:7890 或 socks5://127.0.0.1:1080"
+                spellCheck={false}
               />
-            </div>
-            <div className="stage-meta">
-              字号 {settings.captionFontSize}px · 透明度 {Math.round(settings.captionOpacity * 100)}%
-              · 悬停/点击单词试试
-            </div>
-          </div>
-        </aside>
+            </Field>
+          </Card>
+        </Section>
       </div>
+
+      {/* 右侧实时预览舞台：字幕设置即时渲染；窄窗口隐藏 */}
+      <aside aria-label="字幕预览" className="flex w-[300px] shrink-0 flex-col gap-3 max-[1150px]:hidden">
+        <div className="flex items-baseline gap-2">
+          <h3 className="text-[15px] font-semibold text-fg">字幕预览</h3>
+          <span className="text-xs text-fg-3">实时预览</span>
+        </div>
+        <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-panel p-3">
+          {/* 真实字幕浮层组件：文本固定，点词/翻译弹窗与浏览页行为一致；字号调整不撑大舞台 */}
+          <div className="relative flex h-[240px] flex-col items-center justify-center overflow-hidden rounded-md bg-black px-4 py-6">
+            <CaptionOverlay
+              cues={SAMPLE_CUES}
+              time={1}
+              opacity={settings.captionOpacity}
+              fontSize={settings.captionFontSize}
+              zhSize={settings.captionZhSize}
+              fontFamily={captionFontCss(settings.captionFont)}
+              weight={settings.captionWeight}
+              shadow={settings.captionShadow}
+              texture={settings.captionTexture}
+              showZh
+              zhLines={SAMPLE_ZH}
+              knownWords={knownWords}
+              onWordSelect={setSelection}
+              onCaptionEnter={noop}
+              onCaptionLeave={noop}
+              inline
+            />
+          </div>
+          <div className="text-center text-xs text-fg-3">
+            字号 {settings.captionFontSize}px · 透明度 {Math.round(settings.captionOpacity * 100)}% · 点击单词试试
+          </div>
+        </div>
+      </aside>
+
       {selection && (
         <TranslatePopup
           key={selection.text}
@@ -1088,6 +1328,38 @@ export default function SettingsPage(): JSX.Element {
           onClose={() => setSelection(null)}
         />
       )}
+
+      <ConfirmDialog
+        open={confirmImport}
+        onOpenChange={setConfirmImport}
+        title="从备份文件导入数据？"
+        description="选好文件后，将用备份整体替换当前的生词、收藏、分类、学习记录和设置（本机的 API Key 和登录状态保留），完成后应用自动重载。建议先导出一份当前数据。"
+        confirmLabel="选择备份文件"
+        onConfirm={() => {
+          setConfirmImport(false)
+          void importData()
+        }}
+      />
+      <ConfirmDialog
+        open={confirmReset}
+        onOpenChange={setConfirmReset}
+        danger
+        title="恢复默认设置？"
+        description="所有设置项回到初始值，包括 LLM 与 OpenSubtitles 的 API Key、网络代理、精选水平与标签、字幕浮层位置。生词、收藏和学习记录不受影响。"
+        confirmLabel="恢复默认"
+        onConfirm={() => {
+          void api.settingsSet(DEFAULT_SETTINGS).then(() => window.location.reload())
+        }}
+      />
+      <ConfirmDialog
+        open={confirmRotate}
+        onOpenChange={setConfirmRotate}
+        danger
+        title="重新生成配对码？"
+        description="旧配对码将立即失效，已配对的手机需要重新扫码。"
+        confirmLabel="重新生成"
+        onConfirm={() => void rotateSyncToken()}
+      />
     </PageShell>
   )
 }

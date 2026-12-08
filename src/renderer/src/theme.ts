@@ -1,5 +1,5 @@
 import { Theme } from '../../shared/types'
-import { palette, paletteCssVars } from '../../shared/design-tokens'
+import { ACCENT_KEYS, ACCENT_LABELS, accentSwatch, palette, paletteCssVars } from '../../shared/design-tokens'
 
 /** 'system' 主题解析为实际明暗 */
 export function resolveTheme(theme: Theme): 'night' | 'day' {
@@ -15,16 +15,14 @@ interface AccentSet {
   glow: string
 }
 
-/** 强调色板：key 存设置项，日夜各一套（夜间高亮 + 白天深调） */
-export const ACCENTS: { key: string; label: string; dot: string }[] = [
-  { key: 'green', label: '荧光绿', dot: '#00ff9f' },
-  { key: 'blue', label: '蓝色', dot: '#3ea6ff' },
-  { key: 'purple', label: '紫色', dot: '#b98cff' },
-  { key: 'orange', label: '橙色', dot: '#ffaa33' },
-  { key: 'pink', label: '粉色', dot: '#ff6ba8' },
-  { key: 'red', label: '红色', dot: '#ff6b64' }
-]
+/** 强调色选项（设置页色点）：顺序、名称与色值都取 design-tokens */
+export const ACCENTS: { key: string; label: string; dot: string }[] = ACCENT_KEYS.map((key) => ({
+  key,
+  label: ACCENT_LABELS[key],
+  dot: accentSwatch(key)
+}))
 
+/** 旧 styles.css 用的强调色变量（--accent 等），日夜各一套；第 5 批清理旧样式后删除 */
 const ACCENT_VARS: Record<string, { night: AccentSet; day: AccentSet }> = {
   green: {
     night: { accent: '#00ff9f', dim: '#0a5c3e', soft: 'rgba(0,255,159,.08)', strong: 'rgba(0,255,159,.22)', glow: 'rgba(0,255,159,.4)' },
