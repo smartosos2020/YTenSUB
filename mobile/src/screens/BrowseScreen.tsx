@@ -29,6 +29,7 @@ import {
   watchUrl
 } from '../lib/webview-bridge'
 import { useTheme } from '../lib/theme'
+import { applyWebThemeScript, colorSchemeSpoofScript } from '../lib/web-theme'
 import { BgPlayer, onMediaAction } from '../../modules/bg-player'
 
 const HOME = 'https://www.youtube.com'
@@ -159,7 +160,23 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
   const [showZh, setShowZh] = useState(true)
   // 当前视频是否已收藏
   const [isFav, setIsFav] = useState(false)
-  const { colors, p } = useTheme()
+  const { colors, p, dark } = useTheme()
+  // 网页跟随应用外观：开机注入伪装 prefers-color-scheme（可见性补丁在前、原样不动）；
+  // 改这个 prop 只更新原生字段、不会重载页面，下一次整页加载才生效
+  const beforeContentScript = useMemo(() => VISIBILITY_SPOOF + '\n' + colorSchemeSpoofScript(dark), [dark])
+  const darkRef = useRef(dark)
+  darkRef.current = dark
+  const assertWebTheme = useCallback((): void => {
+    wvRef.current?.injectJavaScript(applyWebThemeScript(darkRef.current))
+  }, [])
+  // 运行中切换模式：不刷新页面，探测 YouTube 实际明暗，不一致时套反色滤镜
+  React.useEffect(() => {
+    assertWebTheme()
+  }, [dark, assertWebTheme])
+  // YouTube 站内换视频（SPA 导航）后 YouTube 可能重设主题属性，再断言一次
+  React.useEffect(() => {
+    if (videoId) assertWebTheme()
+  }, [videoId, assertWebTheme])
   // 扩缩箭头旋转动画（0=指下/展开，1=旋转180°/收起）
   const chevAnim = useRef(new Animated.Value(0)).current
   // 展开时网页/字幕各保留至少 10%；收起仍允许网页占满，重新展开恢复拖动位置。
@@ -627,9 +644,12 @@ export default function BrowseScreen({ vocab, onVocabChanged, openRequest, onVid
           thirdPartyCookiesEnabled
           onShouldStartLoadWithRequest={onShouldStart}
           onNavigationStateChange={onNavigationStateChange}
-          injectedJavaScriptBeforeContentLoaded={VISIBILITY_SPOOF}
+          injectedJavaScriptBeforeContentLoaded={beforeContentScript}
           injectedJavaScript={PROBE_SCRIPT}
           onMessage={onMessage}
+          onLoadEnd={assertWebTheme}
+          webviewDebuggingEnabled={__DEV__}
+          style={{ backgroundColor: p.bg }}
           mediaPlaybackRequiresUserAction={false}
           allowsFullscreenVideo
           javaScriptEnabled
