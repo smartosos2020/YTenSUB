@@ -180,7 +180,8 @@ function SubtitlePanel({
   onZhOffset,
   onExport
 }: Props): JSX.Element {
-  const activeIdx = activeIdxProp ?? findActiveCueIndex(cues, time)
+  const rawIdx = activeIdxProp ?? findActiveCueIndex(cues, time)
+  const activeIdx = rawIdx < cues.length ? rawIdx : -1
   const activeRef = useRef<HTMLDivElement | null>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const virtualizer = useVirtualizer({

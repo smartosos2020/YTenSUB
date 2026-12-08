@@ -752,6 +752,8 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
     return () => registerBrowseActions(null)
   }, [video, toggleSide, loadInWebview])
 
+  // 清空字幕与重置序号是两次渲染：中间那次不能把旧序号交给子组件
+  const safeActiveIdx = activeIdx < cues.length ? activeIdx : -1
   return (
     <div className="browse-page">
       <div className="browse-body">
@@ -768,7 +770,7 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
           )}
           <CaptionOverlay
             cues={cues}
-            activeIdx={activeIdx}
+            activeIdx={safeActiveIdx}
             hidden={!showCaptions}
             opacity={captionOpacity}
             fontSize={captionFontSize}
@@ -811,7 +813,7 @@ export default function BrowsePage({ isActive = true }: { isActive?: boolean } =
               <SubtitlePanel
                 cues={cues}
                 windowed
-                activeIdx={activeIdx}
+                activeIdx={safeActiveIdx}
                 hasCaptions={hasCaptions}
                 onSeek={seek}
                 onWordSelect={openSelection}

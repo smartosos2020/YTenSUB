@@ -86,6 +86,11 @@
     background-color: transparent;
     border-radius: 0;
   }
+  /* 没有 preflight：去掉 UA 的链接下划线与链接色（零特异性，工具类仍可覆盖） */
+  :where(.ui-v2) :where(a) {
+    color: inherit;
+    text-decoration: none;
+  }
   /* 新界面的最外层（含挂到 body 下的浮层）用 Inter；内部元素继承，可用 font-mono 等工具类覆盖 */
   :where(.ui-v2, [data-slot]):not(:where(.ui-v2 *, [data-slot] *)) {
     font-family: var(--font-sans);

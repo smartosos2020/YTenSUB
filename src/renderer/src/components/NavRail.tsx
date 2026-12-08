@@ -45,13 +45,12 @@ const GROUPS: { to: string; label: string; icon: ReactNode }[][] = [
 
 const FOCUS_RING = 'focus-visible:ring-2 focus-visible:ring-ring/50'
 
-function railItemClass(isActive: boolean): string {
-  return cn(
-    'relative flex w-[52px] flex-col items-center gap-[3px] rounded-[10px] pt-[7px] pb-[5px] text-[10.5px] leading-tight font-medium outline-none transition-colors duration-150 [&_svg]:size-[19px] [&_svg]:stroke-[1.8]',
-    FOCUS_RING,
-    isActive ? 'bg-brand-soft text-brand-text' : 'text-fg-2 hover:bg-hover'
-  )
-}
+/** 激活态用 aria-current 变体表达：NavLink 会设置它，且 TooltipTrigger asChild 的 Slot 只能合并字符串 className */
+const RAIL_ITEM_CLASS = cn(
+  'relative flex w-[52px] flex-col items-center gap-[3px] rounded-[10px] pt-[7px] pb-[5px] text-[10.5px] leading-tight font-medium outline-none transition-colors duration-150 [&_svg]:size-[19px] [&_svg]:stroke-[1.8]',
+  FOCUS_RING,
+  'text-fg-2 hover:bg-hover aria-[current=page]:bg-brand-soft aria-[current=page]:text-brand-text'
+)
 
 /** 圆形更新按钮：下载中用 --pct 灌水填充（沿用旧版做法），就绪/失败可点击 */
 function UpdateButton({ state, pct, onClick }: Props['update']): JSX.Element {
@@ -125,11 +124,11 @@ export default function NavRail({ dueCount, update, collapsed, onTransitionEnd }
           <div key={i} className="flex flex-col items-center gap-0.5">
             {i > 0 && <hr className="my-1.5 h-px w-[26px] border-0 bg-line" />}
             {group.map((item) => (
-              <NavLink key={item.to} to={item.to} className={({ isActive }) => railItemClass(isActive)}>
+              <NavLink key={item.to} to={item.to} className={RAIL_ITEM_CLASS}>
                 {item.icon}
                 <span>{item.label}</span>
                 {item.to === '/review' && badge && (
-                  <span className="absolute top-[3px] right-2 flex h-4 min-w-4 items-center justify-center rounded-lg bg-danger px-1 text-[10px] font-bold text-white">
+                  <span className="absolute top-[2px] left-[calc(50%+3px)] flex h-4 min-w-4 items-center justify-center rounded-lg bg-danger px-1 text-[10px] font-bold text-white">
                     {badge}
                   </span>
                 )}
@@ -144,7 +143,7 @@ export default function NavRail({ dueCount, update, collapsed, onTransitionEnd }
             <NavLink
               to="/settings"
               aria-label="设置"
-              className={({ isActive }) => cn(railItemClass(isActive), 'pb-[7px]')}
+              className={cn(RAIL_ITEM_CLASS, 'pb-[7px]')}
             >
               <Settings />
             </NavLink>
@@ -158,13 +157,11 @@ export default function NavRail({ dueCount, update, collapsed, onTransitionEnd }
             <NavLink
               to="/profile"
               aria-label="我的"
-              className={({ isActive }) =>
-                cn(
-                  'mt-1 flex size-[30px] items-center justify-center rounded-full bg-[linear-gradient(140deg,#5e5ce6,#0a84ff)] text-white outline-none',
-                  FOCUS_RING,
-                  isActive && 'ring-2 ring-brand/60'
-                )
-              }
+              className={cn(
+                'mt-1 flex size-[30px] items-center justify-center rounded-full bg-[linear-gradient(140deg,#5e5ce6,#0a84ff)] text-white outline-none',
+                FOCUS_RING,
+                'aria-[current=page]:ring-2 aria-[current=page]:ring-brand/60'
+              )}
             >
               <User className="size-[15px]" />
             </NavLink>

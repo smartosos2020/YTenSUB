@@ -121,8 +121,8 @@ function CaptionOverlay({
     else if (!onWord && !has) el.setAttribute('title', '按住空白处可拖动')
   }
 
-  if (hidden || idx === -1) return null
   const cue = cues[idx]
+  if (hidden || idx === -1 || !cue) return null
   const zhText = showZh ? (zhLines?.[idx] ?? null) : null
   const lineStyle: React.CSSProperties = {
     ...captionTextureStyle(texture, opacity),
