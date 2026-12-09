@@ -297,13 +297,19 @@ export function wikipediaEligible(translation: string): boolean {
 
 const WIKI_PARAMS = 'action=query&format=json&formatversion=2&origin=*'
 
-export function wikipediaPageUrl(word: string): string {
+/** 多个标题用“|”合成一次请求（匿名最多 50 个） */
+const titleList = (titles: string | string[]): string => (Array.isArray(titles) ? titles : [titles]).map((t) => t.trim()).join('|')
+
+export function wikipediaPageUrl(words: string | string[]): string {
   const params = new URLSearchParams({
     redirects: '1',
-    titles: word.trim(),
+    titles: titleList(words),
     prop: 'pageimages|langlinks|pageprops',
     piprop: 'name',
+    pilimit: 'max',
     lllang: 'zh',
+    // langlinks 的条数上限按整批算（默认 10）：批量查询必须放开
+    lllimit: 'max',
     ppprop: 'disambiguation'
   })
   return `https://en.wikipedia.org/w/api.php?${WIKI_PARAMS}&${params}`
@@ -327,8 +333,8 @@ export function parseWikipediaPage(body: unknown): WikipediaPage | null {
   return { pageId: page.pageid, title: String(page.title ?? ''), imageFile, zhTitle: zh.title }
 }
 
-export function zhVariantUrl(zhTitle: string): string {
-  const params = new URLSearchParams({ titles: zhTitle, prop: 'info', inprop: 'varianttitles' })
+export function zhVariantUrl(zhTitles: string | string[]): string {
+  const params = new URLSearchParams({ titles: titleList(zhTitles), prop: 'info', inprop: 'varianttitles' })
   return `https://zh.wikipedia.org/w/api.php?${WIKI_PARAMS}&${params}`
 }
 
@@ -346,9 +352,9 @@ export function wikipediaTitleMatches(zhTitle: string, translation: string): boo
   return zhTerms(translation).some((t) => Array.from(t).length >= 2 && title.includes(t))
 }
 
-export function wikipediaImageInfoUrl(imageFile: string): string {
+export function wikipediaImageInfoUrl(imageFiles: string | string[]): string {
   const params = new URLSearchParams({
-    titles: `File:${imageFile}`,
+    titles: (Array.isArray(imageFiles) ? imageFiles : [imageFiles]).map((f) => `File:${f}`).join('|'),
     prop: 'imageinfo',
     iiprop: 'url|extmetadata',
     iiurlwidth: '512',

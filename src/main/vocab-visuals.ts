@@ -8,15 +8,9 @@ import {
   mulberrySvgUrl,
   notoSvgUrl,
   offlineVisualCandidates,
-  parseWikipediaImage,
-  parseWikipediaPage,
-  parseZhVariant,
-  wikipediaEligible,
-  wikipediaImageInfoUrl,
-  wikipediaPageUrl,
-  wikipediaTitleMatches,
-  zhVariantUrl
+  wikipediaEligible
 } from '../shared/vocab-visual-match'
+import { WikipediaBatcher, type WikiResponse, type WikipediaBatcherOptions } from '../shared/vocab-visual-wiki'
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>
 
@@ -82,13 +76,16 @@ function withoutImageUrl(candidate: VisualCandidate): StoredVisual {
 export class VocabVisuals {
   private entries = new Map<string, VisualCacheEntry>()
   private readonly inflight = new Map<string, Promise<VocabVisualResult | null>>()
+  private readonly wiki: WikipediaBatcher
 
   constructor(
     private readonly manifestFile: string,
     private readonly imageDir: string,
     private readonly fetchFn: FetchLike,
-    private readonly maxBytes = CACHE_LIMIT_BYTES
+    private readonly maxBytes = CACHE_LIMIT_BYTES,
+    wikiOptions?: WikipediaBatcherOptions
   ) {
+    this.wiki = new WikipediaBatcher((url) => this.wikiFetch(url), wikiOptions)
     this.load()
   }
 
@@ -169,40 +166,32 @@ export class VocabVisuals {
 
   /**
    * 维基百科词条首图：词条的中文名（转简体后）要和卡片释义对得上才用。
+   * 同一时间要查的词合成一批（见 shared/vocab-visual-wiki.ts），避免被限流。
    * 返回 undefined = 确实没有；null = 请求失败（稍后重试）。
    */
   private async wikipediaCandidate(input: VocabVisualRequest): Promise<VisualCandidate | null | undefined> {
-    try {
-      const pageRes = await this.fetchWithTimeout(wikipediaPageUrl(input.text), { headers: WIKI_HEADERS })
-      if (!pageRes.ok) return null
-      const page = parseWikipediaPage(await pageRes.json())
-      if (!page) return undefined
-      let zhTitle = page.zhTitle
-      let variantFailed = false
-      try {
-        const variantRes = await this.fetchWithTimeout(zhVariantUrl(page.zhTitle), { headers: WIKI_HEADERS })
-        if (variantRes.ok) zhTitle = parseZhVariant(await variantRes.json(), page.zhTitle)
-        else variantFailed = true
-      } catch {
-        variantFailed = true
-      }
-      if (!wikipediaTitleMatches(zhTitle, input.translation)) return variantFailed ? null : undefined
-      const infoRes = await this.fetchWithTimeout(wikipediaImageInfoUrl(page.imageFile), { headers: WIKI_HEADERS })
-      if (!infoRes.ok) return null
-      const image = parseWikipediaImage(await infoRes.json())
-      if (!image) return undefined
-      return {
-        source: 'wikipedia',
-        id: String(page.pageId),
-        alt: zhTitle,
-        creator: image.creator,
-        license: image.license,
-        licenseUrl: image.licenseUrl,
-        sourceUrl: image.sourceUrl,
-        imageUrl: image.imageUrl
-      }
-    } catch {
-      return null
+    const hit = await this.wiki.lookup(input.text, input.translation)
+    if (!hit) return hit
+    return {
+      source: 'wikipedia',
+      id: String(hit.pageId),
+      alt: hit.zhTitle,
+      creator: hit.image.creator,
+      license: hit.image.license,
+      licenseUrl: hit.image.licenseUrl,
+      sourceUrl: hit.image.sourceUrl,
+      imageUrl: hit.image.imageUrl
+    }
+  }
+
+  private async wikiFetch(url: string): Promise<WikiResponse> {
+    const res = await this.fetchWithTimeout(url, { headers: WIKI_HEADERS })
+    const retryAfter = Number(res.headers.get('retry-after'))
+    return {
+      ok: res.ok,
+      status: res.status,
+      retryAfterSec: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+      body: res.ok ? await res.json() : undefined
     }
   }
 

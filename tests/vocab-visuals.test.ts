@@ -13,7 +13,11 @@ function tempDir(): string {
 }
 
 function cache(fetchFn: typeof fetch, maxBytes?: number, dir = tempDir()): VocabVisuals {
-  return new VocabVisuals(path.join(dir, 'manifest.json'), path.join(dir, 'images'), fetchFn, maxBytes)
+  // 维基批量查询不等凑批、限流重试不真的睡（假时钟下 setTimeout 不会走）
+  return new VocabVisuals(path.join(dir, 'manifest.json'), path.join(dir, 'images'), fetchFn, maxBytes, {
+    delayMs: 0,
+    sleep: async () => {}
+  })
 }
 
 afterEach(() => {
@@ -146,6 +150,47 @@ describe('VocabVisuals 选图', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('同时要查的词合成一次维基请求（一个词三次请求很快会被限流）', async () => {
+    const page = {
+      query: {
+        normalized: [
+          { from: 'scaffold', to: 'Scaffold' },
+          { from: 'inflation', to: 'Inflation' }
+        ],
+        redirects: [{ from: 'Scaffold', to: 'Scaffolding' }],
+        pages: [
+          { pageid: 192232, title: 'Scaffolding', pageimage: 'Scaffold.jpg', langlinks: [{ lang: 'zh', title: '腳手架' }] },
+          { pageid: 7, title: 'Inflation', pageimage: 'Scaffold.jpg', langlinks: [{ lang: 'zh', title: '通货膨胀' }] }
+        ]
+      }
+    }
+    const fetchFn = routed({ wikiPage: page, wikiVariant: WIKI.variant('脚手架'), wikiInfo: WIKI.info })
+    const visuals = cache(fetchFn)
+    const [scaffold, inflation] = await Promise.all([
+      visuals.get({ text: 'scaffold', translation: 'n. 脚手架', sentence: '' }),
+      visuals.get({ text: 'inflation', translation: 'n. 通货膨胀', sentence: '' })
+    ])
+    expect(scaffold).toMatchObject({ source: 'wikipedia', id: '192232', alt: '脚手架' })
+    expect(inflation).toMatchObject({ source: 'wikipedia', id: '7', alt: '通货膨胀' })
+    const pageCalls = urls(fetchFn).filter((u) => u.startsWith('https://en.wikipedia.org/') && !u.includes('prop=imageinfo'))
+    expect(pageCalls).toHaveLength(1)
+    expect(new URL(pageCalls[0]).searchParams.get('titles')).toBe('scaffold|inflation')
+  })
+
+  it('维基百科一直限流（429）：算请求失败，半小时后再查', async () => {
+    const fetchFn = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).includes('wikipedia.org/')) return new Response('slow down', { status: 429, headers: { 'retry-after': '3' } })
+      throw new Error(`unexpected URL: ${String(url)}`)
+    })
+    const dir = tempDir()
+    expect(await cache(fetchFn, undefined, dir).get({ text: 'scaffold', translation: 'n. 脚手架', sentence: '' })).toBeNull()
+    // 首次 + 两次重试
+    expect(fetchFn).toHaveBeenCalledTimes(3)
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'))
+    const entry = Object.values(manifest.entries as Record<string, { retryAt: number }>)[0]
+    expect(entry.retryAt - Date.now()).toBeLessThanOrEqual(30 * 60_000)
   })
 
   it('抽象动词（hesitate）不配图，也不联网', async () => {

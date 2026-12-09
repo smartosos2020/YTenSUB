@@ -7,15 +7,9 @@ import {
   mulberrySvgUrl,
   notoPngUrl,
   offlineVisualCandidates,
-  parseWikipediaImage,
-  parseWikipediaPage,
-  parseZhVariant,
-  wikipediaEligible,
-  wikipediaImageInfoUrl,
-  wikipediaPageUrl,
-  wikipediaTitleMatches,
-  zhVariantUrl
+  wikipediaEligible
 } from '../../../src/shared/vocab-visual-match'
+import { WikipediaBatcher, type WikiResponse } from '../../../src/shared/vocab-visual-wiki'
 import { VocabItem } from './storage'
 
 export interface MobileVocabVisual {
@@ -141,12 +135,16 @@ function saveManifest(manifest: Record<string, CacheEntry>): Promise<void> {
   return run
 }
 
-/** 仅测试用：清空模块级状态（清单缓存、保存队列、延迟保存） */
+/** 维基百科查询：同一时间要查的词合成一批，被限流时等一会儿再查（见 shared/vocab-visual-wiki.ts） */
+let wiki = new WikipediaBatcher(wikiFetch)
+
+/** 仅测试用：清空模块级状态（清单缓存、保存队列、延迟保存）；维基批量查询不等凑批、限流不真的睡 */
 export function __resetVocabVisualForTests(): void {
   manifestPromise = null
   saveChain = Promise.resolve()
   if (touchTimer) clearTimeout(touchTimer)
   touchTimer = null
+  wiki = new WikipediaBatcher(wikiFetch, { delayMs: 0, sleep: async () => {} })
 }
 
 /** 只是刷新 touchedAt：延迟合并保存（丢了也只影响 LRU 顺序） */
@@ -159,7 +157,7 @@ function scheduleTouchSave(manifest: Record<string, CacheEntry>): void {
 }
 
 /** 带超时的 JSON 请求（超时覆盖发起请求与读取正文；OkHttp 默认无读超时） */
-async function fetchJson<T>(url: string, timeoutMs = SEARCH_TIMEOUT_MS): Promise<{ ok: boolean; body: T | null }> {
+async function wikiFetch(url: string, timeoutMs = SEARCH_TIMEOUT_MS): Promise<WikiResponse> {
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<never>((_resolve, reject) => {
@@ -170,10 +168,17 @@ async function fetchJson<T>(url: string, timeoutMs = SEARCH_TIMEOUT_MS): Promise
   })
   try {
     return await Promise.race([
-      (async () => {
+      (async (): Promise<WikiResponse> => {
         const response = await fetch(url, { headers: { 'User-Agent': USER_AGENT }, signal: controller.signal })
-        if (!response.ok) return { ok: false, body: null }
-        return { ok: true, body: (await response.json()) as T }
+        if (!response.ok) {
+          const retryAfter = Number(response.headers?.get('retry-after'))
+          return {
+            ok: false,
+            status: response.status,
+            retryAfterSec: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined
+          }
+        }
+        return { ok: true, status: response.status, body: await response.json() }
       })(),
       deadline
     ])
@@ -263,36 +268,16 @@ type Candidate = MobileVocabVisual & { imageUrl: string }
  * 返回 undefined = 确实没有；null = 请求失败（稍后重试）。
  */
 async function wikipediaCandidate(item: Pick<VocabItem, 'text' | 'translation'>): Promise<Candidate | null | undefined> {
-  try {
-    const pageRes = await fetchJson<unknown>(wikipediaPageUrl(item.text))
-    if (!pageRes.ok) return null
-    const page = parseWikipediaPage(pageRes.body)
-    if (!page) return undefined
-    let zhTitle = page.zhTitle
-    let variantFailed = false
-    try {
-      const variantRes = await fetchJson<unknown>(zhVariantUrl(page.zhTitle))
-      if (variantRes.ok) zhTitle = parseZhVariant(variantRes.body, page.zhTitle)
-      else variantFailed = true
-    } catch {
-      variantFailed = true
-    }
-    if (!wikipediaTitleMatches(zhTitle, item.translation)) return variantFailed ? null : undefined
-    const infoRes = await fetchJson<unknown>(wikipediaImageInfoUrl(page.imageFile))
-    if (!infoRes.ok) return null
-    const image = parseWikipediaImage(infoRes.body)
-    if (!image) return undefined
-    return {
-      source: 'wikipedia',
-      id: String(page.pageId),
-      alt: zhTitle,
-      creator: image.creator,
-      license: image.license,
-      sourceUrl: image.sourceUrl,
-      imageUrl: image.imageUrl
-    }
-  } catch {
-    return null
+  const hit = await wiki.lookup(item.text, item.translation)
+  if (!hit) return hit
+  return {
+    source: 'wikipedia',
+    id: String(hit.pageId),
+    alt: hit.zhTitle,
+    creator: hit.image.creator,
+    license: hit.image.license,
+    sourceUrl: hit.image.sourceUrl,
+    imageUrl: hit.image.imageUrl
   }
 }
 

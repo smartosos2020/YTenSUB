@@ -109,6 +109,29 @@ describe('vocabVisualGet 单词配图', () => {
     expect(fetchMock.mock.calls.length).toBeGreaterThan(calls)
   })
 
+  it('维基百科限流（429）：重试两次仍不行就算请求失败，半小时后重新查', async () => {
+    const fetchMock = vi.fn(async () => new Response('slow down', { status: 429, headers: { 'retry-after': '3' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await vocabVisualGet(SCAFFOLD)).toBeNull()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(await vocabVisualGet(SCAFFOLD)).toBeNull()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    vi.setSystemTime(Date.now() + 31 * 60_000)
+    await vocabVisualGet(SCAFFOLD)
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(3)
+  })
+
+  it('同时要查的词合成一次维基请求', async () => {
+    const fetchMock = stubFetch()
+    await Promise.all([
+      vocabVisualGet(SCAFFOLD),
+      vocabVisualGet({ text: 'inflation', translation: 'n. 通货膨胀', sentence: '' })
+    ])
+    const pageCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter((u) => u.startsWith('https://en.wikipedia.org/'))
+    expect(pageCalls).toHaveLength(1)
+    expect(new URL(pageCalls[0]).searchParams.get('titles')).toBe('scaffold|inflation')
+  })
+
   it('确实没有可用图片：记 7 天无图，期间不再查', async () => {
     const fetchMock = stubFetch()
     expect(await vocabVisualGet(SCAFFOLD)).toBeNull()
