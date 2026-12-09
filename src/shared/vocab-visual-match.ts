@@ -352,7 +352,8 @@ export function wikipediaTitleMatches(zhTitle: string, translation: string): boo
   return zhTerms(translation).some((t) => Array.from(t).length >= 2 && title.includes(t))
 }
 
-export function wikipediaImageInfoUrl(imageFiles: string | string[]): string {
+/** 图片授权查询：中文维基的词条首图要在中文维基查（本地文件只有那里有） */
+export function wikipediaImageInfoUrl(imageFiles: string | string[], wiki: 'en' | 'zh' = 'en'): string {
   const params = new URLSearchParams({
     titles: (Array.isArray(imageFiles) ? imageFiles : [imageFiles]).map((f) => `File:${f}`).join('|'),
     prop: 'imageinfo',
@@ -360,7 +361,116 @@ export function wikipediaImageInfoUrl(imageFiles: string | string[]): string {
     iiurlwidth: '512',
     iiextmetadatafilter: 'Artist|LicenseShortName|LicenseUrl'
   })
-  return `https://en.wikipedia.org/w/api.php?${WIKI_PARAMS}&${params}`
+  return `https://${wiki}.wikipedia.org/w/api.php?${WIKI_PARAMS}&${params}`
+}
+
+// ---------------------------------------------------------------- 中文释义反查中文维基
+
+/**
+ * 名词义项（按释义里的顺序，≥2 字，最多 limit 个）：英文词条配不上图时拿去查中文维基。
+ * 释义没有词性标记时取全部义项；“…的 / …地”是形容词、副词，不要。
+ */
+export function nounSenses(translation: string, limit = 4): string[] {
+  const marks = [...translation.matchAll(POS_MARK)]
+  const segments: string[] = []
+  if (marks.length === 0) segments.push(translation)
+  marks.forEach((m, i) => {
+    if (POS_MAP[m[2].toLowerCase()] !== 'n') return
+    const start = (m.index ?? 0) + m[0].length
+    segments.push(translation.slice(start, marks[i + 1]?.index ?? translation.length))
+  })
+  const out: string[] = []
+  for (const segment of segments) {
+    const terms = zhTerms(segment)
+    for (const term of terms) {
+      // zhTerms 给“…的”同时留了词干：词干也不要
+      const adjective = /[的地]$/.test(term) || terms.includes(`${term}的`) || terms.includes(`${term}地`)
+      if (Array.from(term).length < 2 || adjective || out.includes(term)) continue
+      out.push(term)
+      if (out.length >= limit) return out
+    }
+  }
+  return out
+}
+
+/** 粗略的单复数归一：pillars → pillar，boxes → box，pennies → penny */
+function singular(token: string): string {
+  if (token.length > 4 && token.endsWith('ies')) return `${token.slice(0, -3)}y`
+  if (token.length > 4 && /(?:s|x|z|ch|sh)es$/.test(token)) return token.slice(0, -2)
+  if (token.length > 3 && token.endsWith('s') && !token.endsWith('ss')) return token.slice(0, -1)
+  return token
+}
+
+const englishTokens = (text: string): string[] =>
+  text
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .map(singular)
+
+/**
+ * 中文词条的英文版名里出现了这个生词（整词，容许单复数）：
+ * Bond (finance) / Budget deficits / Space probe 都算；括注里的词不算（Bond (finance) 不能配 finance）。
+ */
+export function englishTitleMentions(enTitle: string, word: string): boolean {
+  const title = englishTokens(enTitle.replace(/\s*\([^)]*\)/g, ' '))
+  const target = englishTokens(word)
+  if (target.length === 0 || title.length < target.length) return false
+  for (let i = 0; i + target.length <= title.length; i++) {
+    if (target.every((t, j) => title[i + j] === t)) return true
+  }
+  return false
+}
+
+/** 用中文义项查中文维基：繁简自动转换、跟随重定向，带英文版名与首图 */
+export function zhSensePageUrl(senses: string | string[]): string {
+  const params = new URLSearchParams({
+    redirects: '1',
+    converttitles: '1',
+    titles: titleList(senses),
+    prop: 'pageimages|langlinks|pageprops',
+    piprop: 'name',
+    pilimit: 'max',
+    lllang: 'en',
+    lllimit: 'max',
+    ppprop: 'disambiguation'
+  })
+  return `https://zh.wikipedia.org/w/api.php?${WIKI_PARAMS}&${params}`
+}
+
+/**
+ * 图片在中文维基被多少个条目使用（只数条目）：用来认出侧栏、导航模板里的图标。
+ * fulimit 按整批算，被大量使用的图会把额度用光，调用方要看有没有 continue。
+ */
+export function zhFileUsageUrl(imageFiles: string[]): string {
+  const params = new URLSearchParams({
+    titles: imageFiles.map((f) => `File:${f}`).join('|'),
+    prop: 'fileusage',
+    fuprop: 'pageid',
+    funamespace: '0',
+    fulimit: 'max'
+  })
+  return `https://zh.wikipedia.org/w/api.php?${WIKI_PARAMS}&${params}`
+}
+
+/** 词条首图被这么多条目用过，就是模板里的图标或插图，不代表这个词条（真首图一般只有 1–3 个条目用） */
+export const ZH_IMAGE_MAX_USES = 10
+
+export interface ZhSensePage {
+  pageId: number
+  imageFile: string
+  enTitle: string
+}
+
+/** 中文词条存在、不是消歧义页、有首图、有英文版，才返回 */
+export function parseZhSensePage(body: unknown): ZhSensePage | null {
+  const page = (body as { query?: { pages?: Array<Record<string, unknown>> } } | null)?.query?.pages?.[0]
+  if (!page || page.missing || typeof page.pageid !== 'number') return null
+  if ((page.pageprops as Record<string, unknown> | undefined)?.disambiguation !== undefined) return null
+  const imageFile = typeof page.pageimage === 'string' ? page.pageimage : ''
+  const en = (page.langlinks as Array<{ lang?: string; title?: string }> | undefined)?.find((l) => l.lang === 'en')
+  if (!imageFile || !en?.title) return null
+  return { pageId: page.pageid, imageFile, enTitle: en.title }
 }
 
 export interface WikipediaImage {

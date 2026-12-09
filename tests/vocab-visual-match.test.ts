@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
   emojiCandidates,
+  englishTitleMentions,
   mulberryCandidates,
   mulberrySvgUrl,
+  nounSenses,
   notoId,
   offlineVisualCandidates,
   parseWikipediaImage,
   parseWikipediaPage,
+  parseZhSensePage,
   parseZhVariant,
   translationPos,
   wikipediaEligible,
@@ -179,5 +182,39 @@ describe('维基百科', () => {
     })
     expect(parseWikipediaImage(body('Public domain'))).not.toBeNull()
     expect(parseWikipediaImage(body('Fair use'))).toBeNull()
+  })
+})
+
+describe('中文释义反查中文维基', () => {
+  it('名词义项按顺序取，最多 4 个；动词、形容词和单字不要', () => {
+    expect(nounSenses('n. 捆绑物, 结合, 债券, 契约, 粘合剂, 保证人; vt. 存入关栈')).toEqual(['捆绑物', '结合', '债券', '契约'])
+    expect(nounSenses('n. 国库, 宝库; [经] 库存')).toEqual(['国库', '宝库', '库存'])
+    expect(nounSenses('vt. 测算, 估计; vi. 依赖')).toEqual([])
+    expect(nounSenses('a. 传统的, 习惯的; n. 惯例')).toEqual(['惯例'])
+    expect(nounSenses('n. 词, 字')).toEqual([])
+    // 没有词性标记：取全部义项，但“…的”和它的词干都不要
+    expect(nounSenses('令人难以置信的')).toEqual([])
+    expect(nounSenses('养老金, 退休金')).toEqual(['养老金', '退休金'])
+  })
+
+  it('英文版名里整词出现生词才算（容许单复数，括注不算）', () => {
+    expect(englishTitleMentions('Bond (finance)', 'bond')).toBe(true)
+    expect(englishTitleMentions('Budget deficits', 'deficit')).toBe(true)
+    expect(englishTitleMentions('Pillar', 'pillars')).toBe(true)
+    expect(englishTitleMentions('Space probe', 'probe')).toBe(true)
+    expect(englishTitleMentions('Bond (finance)', 'finance')).toBe(false)
+    expect(englishTitleMentions('Bondage', 'bond')).toBe(false)
+    expect(englishTitleMentions('Happiness', 'welfare')).toBe(false)
+    expect(englishTitleMentions('Glass ceiling', 'glass ceiling')).toBe(true)
+  })
+
+  it('中文词条：消歧义页、没首图、没英文版都不要', () => {
+    const page = (extra: Record<string, unknown>) => ({
+      query: { pages: [{ pageid: 1, title: '债券', pageimage: 'Bond.jpg', langlinks: [{ lang: 'en', title: 'Bond (finance)' }], ...extra }] }
+    })
+    expect(parseZhSensePage(page({}))).toEqual({ pageId: 1, imageFile: 'Bond.jpg', enTitle: 'Bond (finance)' })
+    expect(parseZhSensePage(page({ pageprops: { disambiguation: '' } }))).toBeNull()
+    expect(parseZhSensePage(page({ pageimage: undefined }))).toBeNull()
+    expect(parseZhSensePage(page({ langlinks: [] }))).toBeNull()
   })
 })

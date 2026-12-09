@@ -253,7 +253,7 @@ describe('旧版缓存', () => {
 
     expect(visuals.sizeBytes).toBe(0)
     expect(fs.existsSync(path.join(images, 'old.img'))).toBe(false)
-    expect(JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'))).toEqual({ version: 4, entries: {} })
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'))).toEqual({ version: 5, entries: {} })
   })
 
   it('人工 emoji 表没核对释义的 v3 清单也整体删除，按新规则重选', async () => {

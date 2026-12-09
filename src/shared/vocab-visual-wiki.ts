@@ -4,16 +4,23 @@
  * Wikimedia 2026 年起按客户端限流：没有联系方式的客户端每分钟只给 10 次请求。
  * 生词本一打开就有几十个词要查，一个词三次请求很快就被 429 拒掉。这里把同一时间要查的词
  * 凑成一批（最多 50 个），每批固定三次请求：词条 → 中文名转简体 → 图片授权；
+ * 英文词条配不上图的名词，再用释义里的中文义项反查中文维基（词条 → 图片用量 → 图片授权，通常三次请求）。
  * 批与批排队执行，被限流时按 Retry-After 等一会儿再查。
  */
 import {
+  englishTitleMentions,
+  nounSenses,
   parseWikipediaImage,
   parseWikipediaPage,
+  parseZhSensePage,
   parseZhVariant,
   wikipediaImageInfoUrl,
   wikipediaPageUrl,
   wikipediaTitleMatches,
+  zhFileUsageUrl,
+  zhSensePageUrl,
   zhVariantUrl,
+  ZH_IMAGE_MAX_USES,
   type WikipediaImage
 } from './vocab-visual-match'
 
@@ -29,10 +36,17 @@ export interface WikiResponse {
 export type WikiFetchJson = (url: string) => Promise<WikiResponse>
 
 export interface WikipediaHit {
+  /** en = 英文词条（中文名核对释义）；zh = 用释义里的中文义项反查的中文词条 */
+  wiki: 'en' | 'zh'
   pageId: number
-  /** 中文词条名（已转简体） */
+  /** 中文名：英文词条的中文版名（已转简体），或反查用的中文义项 */
   zhTitle: string
   image: WikipediaImage
+}
+
+/** 缓存与“换一张图”用的来源 id：两个维基的 pageid 会重号，中文的加前缀 */
+export function wikipediaHitId(hit: WikipediaHit): string {
+  return hit.wiki === 'zh' ? `zh:${hit.pageId}` : String(hit.pageId)
 }
 
 /** 有图 / undefined = 确实没有 / null = 请求失败（稍后重试） */
@@ -60,6 +74,12 @@ interface Pending {
 type Page = Record<string, unknown>
 
 const single = (page: Page | undefined): unknown => ({ query: { pages: page ? [page] : [] } })
+
+function chunks<T>(items: T[], size = MAX_BATCH): T[][] {
+  const out: T[][] = []
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size))
+  return out
+}
 
 /**
  * 批量查询时把请求的标题对到返回的页面：跟着 normalized / redirects 走；
@@ -200,24 +220,122 @@ export class WikipediaBatcher {
       }
       matched.push({ index: i, pageId: page.pageId, zhTitle, file: page.imageFile })
     })
-    if (matched.length === 0) return results
-
+    // 只有等图片授权的这几个词会因为这次请求失败而记成失败
     const files = [...new Set(matched.map((m) => `File:${m.file}`))]
-    let infoPages: Map<string, Page> | null = null
-    try {
-      const info = await this.request(wikipediaImageInfoUrl(files.map((f) => f.slice(5))))
-      if (info !== null) infoPages = pagesByRequestedTitle(info, files)
-    } catch {
-      // 只有等图片授权的这几个词算请求失败
-    }
+    const infoPages = files.length > 0 ? await this.requestPages(files, (chunk) => wikipediaImageInfoUrl(chunk.map((f) => f.slice(5)))) : null
     for (const m of matched) {
       if (!infoPages) {
         results[m.index] = null
         continue
       }
       const image = parseWikipediaImage(single(infoPages.get(`File:${m.file}`)))
-      results[m.index] = image ? { pageId: m.pageId, zhTitle: m.zhTitle, image } : undefined
+      results[m.index] = image ? { wiki: 'en', pageId: m.pageId, zhTitle: m.zhTitle, image } : undefined
     }
+    await this.zhSenseRoute(batch, results)
     return results
+  }
+
+  /** 多批请求，任何一批失败就返回 null（这些词稍后整体重试） */
+  private async requestPages(titles: string[], url: (chunk: string[]) => string): Promise<Map<string, Page> | null> {
+    const out = new Map<string, Page>()
+    for (const chunk of chunks(titles)) {
+      let body: unknown | null
+      try {
+        body = await this.request(url(chunk))
+      } catch {
+        return null
+      }
+      if (body === null) return null
+      for (const [title, page] of pagesByRequestedTitle(body, chunk)) out.set(title, page)
+    }
+    return out
+  }
+
+  /**
+   * 中文维基的首图常常取到侧栏、导航模板里的图（债券、退休金都拿到同一个钱币图标）：
+   * 被超过 ZH_IMAGE_MAX_USES 个条目用过的图不要。返回要丢掉的图；请求失败返回 null。
+   * fileusage 的条数上限按整批算，被大量使用的图会把额度用光：有 continue 时，
+   * 已超标的直接丢，其余的再数一轮；两轮还数不清的宁可不配。
+   */
+  private async overusedFiles(files: string[]): Promise<Set<string> | null> {
+    const drop = new Set<string>()
+    let pending = files
+    for (let round = 0; round < 2 && pending.length > 0; round++) {
+      const next: string[] = []
+      for (const chunk of chunks(pending)) {
+        let body: unknown | null
+        try {
+          body = await this.request(zhFileUsageUrl(chunk))
+        } catch {
+          return null
+        }
+        if (body === null) return null
+        const titles = chunk.map((f) => `File:${f}`)
+        const pages = pagesByRequestedTitle(body, titles)
+        const complete = !(body as { continue?: unknown }).continue
+        chunk.forEach((file, i) => {
+          const uses = ((pages.get(titles[i])?.fileusage as unknown[] | undefined) ?? []).length
+          if (uses > ZH_IMAGE_MAX_USES) drop.add(file)
+          else if (!complete) next.push(file)
+        })
+      }
+      pending = next
+    }
+    for (const file of pending) drop.add(file)
+    return drop
+  }
+
+  /**
+   * 第二条路：英文词条确实没有可用图片（undefined）的词，拿释义里的名词义项（按顺序，最多 4 个）查中文维基。
+   * 两头核对才用：中文是释义里的原词，中文词条的英文版名里出现这个生词（bond → 债券 → Bond (finance)）。
+   * 模板图标不要；第一个对得上且图片授权可用的义项胜出。
+   */
+  private async zhSenseRoute(batch: Pending[], results: WikipediaLookup[]): Promise<void> {
+    const wanted = batch.flatMap((p, index) => {
+      if (results[index] !== undefined) return []
+      const senses = nounSenses(p.translation)
+      return senses.length > 0 ? [{ index, word: p.word, senses }] : []
+    })
+    if (wanted.length === 0) return
+
+    const pages = await this.requestPages([...new Set(wanted.flatMap((w) => w.senses))], zhSensePageUrl)
+    if (!pages) {
+      for (const w of wanted) results[w.index] = null
+      return
+    }
+    let options = wanted.map((w) => ({
+      index: w.index,
+      found: w.senses.flatMap((sense) => {
+        const page = parseZhSensePage(single(pages.get(sense)))
+        return page && englishTitleMentions(page.enTitle, w.word) ? [{ sense, page }] : []
+      })
+    }))
+    const candidates = [...new Set(options.flatMap((o) => o.found.map((f) => f.page.imageFile)))]
+    if (candidates.length === 0) return
+
+    const overused = await this.overusedFiles(candidates)
+    if (!overused) {
+      for (const o of options) if (o.found.length > 0) results[o.index] = null
+      return
+    }
+    options = options.map((o) => ({ ...o, found: o.found.filter((f) => !overused.has(f.page.imageFile)) }))
+    const files = [...new Set(options.flatMap((o) => o.found.map((f) => `File:${f.page.imageFile}`)))]
+    if (files.length === 0) return
+
+    const info = await this.requestPages(files, (chunk) => wikipediaImageInfoUrl(chunk.map((f) => f.slice(5)), 'zh'))
+    for (const o of options) {
+      if (o.found.length === 0) continue
+      if (!info) {
+        results[o.index] = null
+        continue
+      }
+      for (const { sense, page } of o.found) {
+        const image = parseWikipediaImage(single(info.get(`File:${page.imageFile}`)))
+        if (image) {
+          results[o.index] = { wiki: 'zh', pageId: page.pageId, zhTitle: sense, image }
+          break
+        }
+      }
+    }
   }
 }

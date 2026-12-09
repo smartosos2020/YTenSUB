@@ -10,7 +10,7 @@ import {
   offlineVisualCandidates,
   wikipediaEligible
 } from '../shared/vocab-visual-match'
-import { WikipediaBatcher, type WikiResponse, type WikipediaBatcherOptions } from '../shared/vocab-visual-wiki'
+import { WikipediaBatcher, wikipediaHitId, type WikiResponse, type WikipediaBatcherOptions } from '../shared/vocab-visual-wiki'
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>
 
@@ -34,11 +34,11 @@ interface VisualCandidate extends Omit<StoredVisual, 'fileName' | 'mime' | 'byte
 }
 
 /**
- * 清单格式版本。4 = 图标 + 维基百科（按中文释义核对，人工 emoji 表也核对）；
+ * 清单格式版本。5 = 图标 + 维基百科（按中文释义核对，人工 emoji 表也核对），英文词条配不上时用中文义项反查中文维基；
  * 旧版的清单与图片在启动时整体删除，不等 LRU 慢慢淘汰：
- * 2 及以前是照片库关键词搜索，3 的人工 emoji 表没核对释义。
+ * 2 及以前是照片库关键词搜索，3 的人工 emoji 表没核对释义，4 没有中文反查（“没图”要重新查）。
  */
-const MANIFEST_VERSION = 4
+const MANIFEST_VERSION = 5
 const CACHE_LIMIT_BYTES = 10 * 1024 * 1024
 const CACHE_ENTRY_LIMIT = 5000
 /** 确实没有可用图片：7 天内不再查找 */
@@ -174,7 +174,7 @@ export class VocabVisuals {
     if (!hit) return hit
     return {
       source: 'wikipedia',
-      id: String(hit.pageId),
+      id: wikipediaHitId(hit),
       alt: hit.zhTitle,
       creator: hit.image.creator,
       license: hit.image.license,

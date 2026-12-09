@@ -9,7 +9,7 @@ import {
   offlineVisualCandidates,
   wikipediaEligible
 } from '../../../src/shared/vocab-visual-match'
-import { WikipediaBatcher, type WikiResponse } from '../../../src/shared/vocab-visual-wiki'
+import { WikipediaBatcher, wikipediaHitId, type WikiResponse } from '../../../src/shared/vocab-visual-wiki'
 import { VocabItem } from './storage'
 
 export interface MobileVocabVisual {
@@ -48,7 +48,8 @@ const OLD_MANIFEST_KEYS = ['ytensub:vocab-visual-cache-v1', 'ytensub:vocab-visua
 const CACHE_DIR = `${FileSystem.cacheDirectory ?? ''}vocab-visuals/`
 const CACHE_LIMIT = 10 * 1024 * 1024
 const CACHE_ENTRY_LIMIT = 5000
-const CACHE_KEY_VERSION = 4
+/** 5 = 加了中文释义反查中文维基：之前记成“没图”的词要重新查 */
+const CACHE_KEY_VERSION = 5
 /** 确实没有可用图片：7 天内不再查找 */
 const NEGATIVE_CACHE_MS = 7 * 86_400_000
 /** 请求失败（超时 / 断网 / 非 2xx）：只冷却半小时，之后重新查找 */
@@ -272,7 +273,7 @@ async function wikipediaCandidate(item: Pick<VocabItem, 'text' | 'translation'>)
   if (!hit) return hit
   return {
     source: 'wikipedia',
-    id: String(hit.pageId),
+    id: wikipediaHitId(hit),
     alt: hit.zhTitle,
     creator: hit.image.creator,
     license: hit.image.license,
