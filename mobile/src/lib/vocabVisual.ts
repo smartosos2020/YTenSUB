@@ -46,15 +46,15 @@ interface CacheEntry {
 }
 
 /**
- * v2 = 图标 + 维基百科（按中文释义核对，规则与桌面端共用 src/shared/vocab-visual-match.ts）。
- * v1 是照片库关键词搜索的旧缓存：第一次读取时删掉它的图片文件和清单。
+ * v3 = 图标 + 维基百科（按中文释义核对，规则与桌面端共用 src/shared/vocab-visual-match.ts）。
+ * 旧缓存第一次读取时删掉图片文件和清单：v1 是照片库关键词搜索，v2 的人工 emoji 表没核对释义。
  */
-const MANIFEST_KEY = 'ytensub:vocab-visual-cache-v2'
-const OLD_MANIFEST_KEY = 'ytensub:vocab-visual-cache-v1'
+const MANIFEST_KEY = 'ytensub:vocab-visual-cache-v3'
+const OLD_MANIFEST_KEYS = ['ytensub:vocab-visual-cache-v1', 'ytensub:vocab-visual-cache-v2']
 const CACHE_DIR = `${FileSystem.cacheDirectory ?? ''}vocab-visuals/`
 const CACHE_LIMIT = 10 * 1024 * 1024
 const CACHE_ENTRY_LIMIT = 5000
-const CACHE_KEY_VERSION = 3
+const CACHE_KEY_VERSION = 4
 /** 确实没有可用图片：7 天内不再查找 */
 const NEGATIVE_CACHE_MS = 7 * 86_400_000
 /** 请求失败（超时 / 断网 / 非 2xx）：只冷却半小时，之后重新查找 */
@@ -97,22 +97,25 @@ function parseManifest(raw: string | null): Record<string, unknown> {
   }
 }
 
-/** 删掉 v1 旧缓存（照片库搜来的图）：图片文件 + 清单 */
-async function dropOldManifest(): Promise<void> {
-  const old = parseManifest(await AsyncStorage.getItem(OLD_MANIFEST_KEY))
-  for (const entry of Object.values(old)) {
-    const fileName = (entry as { fileName?: unknown } | null)?.fileName
-    if (typeof fileName === 'string' && CACHE_DIR) {
-      await FileSystem.deleteAsync(`${CACHE_DIR}${fileName}`, { idempotent: true }).catch(() => {})
+/** 删掉旧版缓存：图片文件 + 清单（v1 条目自带 fileName，v2 的在 visual 里） */
+async function dropOldManifests(): Promise<void> {
+  for (const key of OLD_MANIFEST_KEYS) {
+    const old = parseManifest(await AsyncStorage.getItem(key))
+    for (const raw of Object.values(old)) {
+      const entry = raw as { fileName?: unknown; visual?: { fileName?: unknown } } | null
+      const fileName = entry?.fileName ?? entry?.visual?.fileName
+      if (typeof fileName === 'string' && CACHE_DIR) {
+        await FileSystem.deleteAsync(`${CACHE_DIR}${fileName}`, { idempotent: true }).catch(() => {})
+      }
     }
+    await AsyncStorage.removeItem(key)
   }
-  await AsyncStorage.removeItem(OLD_MANIFEST_KEY)
 }
 
 async function loadManifest(): Promise<Record<string, CacheEntry>> {
   if (!manifestPromise) {
     const pending = AsyncStorage.getItem(MANIFEST_KEY).then(async (raw) => {
-      if (raw === null) await dropOldManifest().catch(() => {})
+      if (raw === null) await dropOldManifests().catch(() => {})
       return parseManifest(raw) as Record<string, CacheEntry>
     })
     manifestPromise = pending

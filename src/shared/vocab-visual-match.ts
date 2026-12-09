@@ -41,33 +41,57 @@ export interface OfflineVisualCandidate {
 }
 
 /**
- * 人工核对过的常见概念：命中直接用，不再核对释义。
- * 只放含义稳定的词，避免把一词多义的抽象词错误映射成 emoji。
+ * 人工核对过的常见概念：[emoji, 中文核心词]。释义里出现任一核心词（| 分隔）才用，
+ * 这样 bank 释义是“河岸”、fire 是“解雇”、man 存成 manned 的“有人驾驶的”时都不会配错图。
  */
-const HAND_EMOJI: Record<string, string> = {
-  apple: '🍎', banana: '🍌', orange: '🍊', lemon: '🍋', grape: '🍇', watermelon: '🍉',
-  strawberry: '🍓', cherry: '🍒', peach: '🍑', pear: '🍐', pineapple: '🍍', avocado: '🥑',
-  bread: '🍞', cheese: '🧀', egg: '🥚', rice: '🍚', pizza: '🍕', hamburger: '🍔', cake: '🍰',
-  coffee: '☕', tea: '🍵', beer: '🍺', wine: '🍷', water: '💧',
-  dog: '🐕', cat: '🐈', mouse: '🐁', rabbit: '🐇', fox: '🦊', bear: '🐻', panda: '🐼',
-  lion: '🦁', tiger: '🐅', horse: '🐎', cow: '🐄', pig: '🐖', sheep: '🐑', monkey: '🐒',
-  elephant: '🐘', giraffe: '🦒',
-  chicken: '🐔', duck: '🦆', bird: '🐦', eagle: '🦅', fish: '🐟', whale: '🐋', dolphin: '🐬',
-  shark: '🦈', octopus: '🐙', butterfly: '🦋', bee: '🐝', ant: '🐜', spider: '🕷️',
-  sun: '☀️', moon: '🌙', star: '⭐', cloud: '☁️', rain: '🌧️', snow: '❄️', fire: '🔥',
-  tree: '🌳', flower: '🌸', leaf: '🍃', mountain: '⛰️', ocean: '🌊', earth: '🌍',
-  house: '🏠', school: '🏫', hospital: '🏥', bank: '🏦', hotel: '🏨', church: '⛪', factory: '🏭',
-  car: '🚗', bus: '🚌', train: '🚆', airplane: '✈️', bicycle: '🚲', motorcycle: '🏍️', ship: '🚢',
-  phone: '📱', computer: '💻', keyboard: '⌨️', camera: '📷', television: '📺', radio: '📻',
-  book: '📖', newspaper: '📰', pencil: '✏️', pen: '🖊️', scissors: '✂️', key: '🔑', lock: '🔒',
-  clock: '🕐', watch: '⌚', calendar: '📅', money: '💰', gift: '🎁', balloon: '🎈',
-  football: '⚽', basketball: '🏀', baseball: '⚾', tennis: '🎾', guitar: '🎸', piano: '🎹',
-  doctor: '🧑‍⚕️', teacher: '🧑‍🏫', student: '🧑‍🎓', farmer: '🧑‍🌾', cook: '🧑‍🍳', police: '👮',
-  baby: '👶', child: '🧒', man: '👨', woman: '👩', family: '👪', friend: '🧑‍🤝‍🧑',
-  eye: '👁️', ear: '👂', nose: '👃', mouth: '👄', hand: '✋', foot: '🦶', heart: '❤️', brain: '🧠',
-  happy: '😊', sad: '😢', angry: '😠', afraid: '😨', surprised: '😮', tired: '😴', sick: '🤒',
-  run: '🏃', walk: '🚶', swim: '🏊', dance: '💃', sleep: '🛌', eat: '🍽️', drink: '🥤',
-  write: '✍️', read: '📖', listen: '👂', speak: '🗣️', think: '🤔', laugh: '😂', cry: '😭'
+const HAND_EMOJI: Record<string, [string, string]> = {
+  apple: ['🍎', '苹果'], banana: ['🍌', '蕉'], orange: ['🍊', '橘|桔|柑|橙'], lemon: ['🍋', '柠檬'],
+  grape: ['🍇', '葡萄'], watermelon: ['🍉', '西瓜'], strawberry: ['🍓', '草莓'], cherry: ['🍒', '樱桃'],
+  peach: ['🍑', '桃'], pear: ['🍐', '梨'], pineapple: ['🍍', '菠萝|凤梨|波萝'], avocado: ['🥑', '鳄梨|牛油果'],
+  bread: ['🍞', '面包'], cheese: ['🧀', '酪|芝士|起司'], egg: ['🥚', '蛋|卵'], rice: ['🍚', '米|稻'],
+  pizza: ['🍕', '比萨|披萨|匹萨'], hamburger: ['🍔', '汉堡'], cake: ['🍰', '蛋糕|糕'],
+  coffee: ['☕', '咖啡'], tea: ['🍵', '茶'], beer: ['🍺', '啤酒'], wine: ['🍷', '酒'], water: ['💧', '水'],
+  dog: ['🐕', '狗|犬'], cat: ['🐈', '猫'], mouse: ['🐁', '老鼠'], rabbit: ['🐇', '兔'], fox: ['🦊', '狐'],
+  bear: ['🐻', '熊'], panda: ['🐼', '熊猫'], lion: ['🦁', '狮'], tiger: ['🐅', '虎'], horse: ['🐎', '马'],
+  cow: ['🐄', '牛'], pig: ['🐖', '猪'], sheep: ['🐑', '羊'], monkey: ['🐒', '猴|猿'], elephant: ['🐘', '象'],
+  giraffe: ['🦒', '长颈鹿'], chicken: ['🐔', '鸡'], duck: ['🦆', '鸭'], bird: ['🐦', '鸟'], eagle: ['🦅', '鹰'],
+  fish: ['🐟', '鱼'], whale: ['🐋', '鲸'], dolphin: ['🐬', '海豚'], shark: ['🦈', '鲨'], octopus: ['🐙', '章鱼'],
+  butterfly: ['🦋', '蝴蝶|蝶'], bee: ['🐝', '蜂'], ant: ['🐜', '蚁'], spider: ['🕷️', '蜘蛛'],
+  sun: ['☀️', '太阳|日光|阳光'], moon: ['🌙', '月'], star: ['⭐', '星'], cloud: ['☁️', '云'],
+  rain: ['🌧️', '雨'], snow: ['❄️', '雪'], fire: ['🔥', '火'], tree: ['🌳', '树'], flower: ['🌸', '花'],
+  leaf: ['🍃', '叶'], mountain: ['⛰️', '山'], ocean: ['🌊', '海'], earth: ['🌍', '地球|世界'],
+  house: ['🏠', '房|住宅|屋'], school: ['🏫', '学校'], hospital: ['🏥', '医院'], bank: ['🏦', '银行'],
+  hotel: ['🏨', '旅馆|酒店|宾馆|饭店'], church: ['⛪', '教堂|教会'], factory: ['🏭', '工厂'],
+  car: ['🚗', '汽车|轿车|车'], bus: ['🚌', '公共汽车|巴士|公交'], train: ['🚆', '火车|列车'],
+  airplane: ['✈️', '飞机'], bicycle: ['🚲', '自行车|单车|脚踏车'], motorcycle: ['🏍️', '摩托'],
+  ship: ['🚢', '船|舰'], phone: ['📱', '电话|手机'], computer: ['💻', '电脑|计算机'], keyboard: ['⌨️', '键盘'],
+  camera: ['📷', '相机|照相|摄影'], television: ['📺', '电视'], radio: ['📻', '收音机|无线电|电台'],
+  book: ['📖', '书'], newspaper: ['📰', '报纸'], pencil: ['✏️', '铅笔'], pen: ['🖊️', '笔'],
+  scissors: ['✂️', '剪'], key: ['🔑', '钥匙'], lock: ['🔒', '锁'], clock: ['🕐', '钟'], watch: ['⌚', '手表'],
+  calendar: ['📅', '日历'], money: ['💰', '钱|货币|金额'], gift: ['🎁', '礼物|赠品'], balloon: ['🎈', '气球'],
+  football: ['⚽', '足球|橄榄球'], basketball: ['🏀', '篮球'], baseball: ['⚾', '棒球'], tennis: ['🎾', '网球'],
+  guitar: ['🎸', '吉他'], piano: ['🎹', '钢琴'],
+  doctor: ['🧑‍⚕️', '医生|大夫'], teacher: ['🧑‍🏫', '教师|老师|导师'], student: ['🧑‍🎓', '学生'],
+  farmer: ['🧑‍🌾', '农'], cook: ['🧑‍🍳', '厨|烹'], police: ['👮', '警'],
+  baby: ['👶', '婴|宝宝|宝贝'], child: ['🧒', '孩|儿童'], man: ['👨', '男'], woman: ['👩', '女'],
+  family: ['👪', '家庭|家人|家族'], friend: ['🧑‍🤝‍🧑', '朋友|友'],
+  eye: ['👁️', '眼'], ear: ['👂', '耳'], nose: ['👃', '鼻'], mouth: ['👄', '嘴|口'], hand: ['✋', '手'],
+  foot: ['🦶', '脚|足'], heart: ['❤️', '心'], brain: ['🧠', '脑'],
+  happy: ['😊', '快乐|幸福|高兴|愉快|开心'], sad: ['😢', '悲|伤心|忧|难过'], angry: ['😠', '生气|愤怒|发怒|气愤'],
+  afraid: ['😨', '怕|恐惧'], surprised: ['😮', '惊'], tired: ['😴', '累|疲|困'], sick: ['🤒', '病|不舒服|恶心'],
+  run: ['🏃', '跑'], walk: ['🚶', '走|步行|散步'], swim: ['🏊', '游'], dance: ['💃', '舞'],
+  sleep: ['🛌', '睡|眠'], eat: ['🍽️', '吃|食|餐'], drink: ['🥤', '喝|饮'],
+  write: ['✍️', '写'], read: ['📖', '读|阅'], listen: ['👂', '听'], speak: ['🗣️', '说|讲|发言'],
+  think: ['🤔', '想|思考|认为|考虑'], laugh: ['😂', '笑'], cry: ['😭', '哭']
+}
+
+/** 手工表命中且释义里有核心词；释义里没有中文时无从核对，照用 */
+function handEmoji(word: string, translation: string): string | undefined {
+  const hit = HAND_EMOJI[word]
+  if (!hit) return undefined
+  const text = cjkText(translation)
+  if (!CJK.test(text)) return hit[0]
+  return hit[1].split('|').some((k) => text.includes(k)) ? hit[0] : undefined
 }
 
 /** 一个英文词命中太多 emoji（如 face）时只认名称完全一致的，避免随手挑一个 */
@@ -179,7 +203,7 @@ export function emojiCandidates(word: string, translation: string): OfflineVisua
   const w = word.trim().toLowerCase()
   if (!w) return []
   const out: OfflineVisualCandidate[] = []
-  const hand = HAND_EMOJI[w]
+  const hand = handEmoji(w, translation)
   if (hand) out.push({ source: 'noto', id: notoId(hand), alt: word.trim(), emoji: hand })
 
   const entries = emojiByKeyword().get(w) ?? []

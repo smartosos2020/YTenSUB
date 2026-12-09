@@ -137,6 +137,24 @@ describe('vocabVisualGet 单词配图', () => {
     await vocabVisualGet({ text: 'apple', translation: 'n. 苹果', sentence: '' })
     expect(__fs.files.has(oldFile)).toBe(false)
     expect(await AsyncStorage.getItem('ytensub:vocab-visual-cache-v1')).toBeNull()
-    expect(await AsyncStorage.getItem('ytensub:vocab-visual-cache-v2')).not.toBeNull()
+    expect(await AsyncStorage.getItem('ytensub:vocab-visual-cache-v3')).not.toBeNull()
+  })
+
+  it('规则更新后的 v2 缓存（人工表没核对释义）：删掉图片文件和清单，按新规则重选', async () => {
+    const oldFile = `${CACHE_DIR}man.png`
+    __fs.files.set(oldFile, 'PNG')
+    await AsyncStorage.setItem(
+      'ytensub:vocab-visual-cache-v2',
+      JSON.stringify({
+        k: { visual: { source: 'noto', id: '1f468', alt: 'man', fileName: 'man.png', bytes: 3 }, touchedAt: 1 },
+        n: { retryAt: Date.now() + 86_400_000, touchedAt: 1 }
+      })
+    )
+    const fetchMock = stubFetch()
+    // man 存的是 manned 的释义：不再配 👨，也不查维基百科（只有形容词释义）
+    expect(await vocabVisualGet({ text: 'man', translation: 'a. 有人驾驶的, 有人操纵的', sentence: '' })).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(__fs.files.has(oldFile)).toBe(false)
+    expect(await AsyncStorage.getItem('ytensub:vocab-visual-cache-v2')).toBeNull()
   })
 })

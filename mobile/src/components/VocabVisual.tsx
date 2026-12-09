@@ -103,7 +103,12 @@ export function VisualBox({
           <SvgFile uri={visual.uri} />
         </View>
       ) : visual?.uri ? (
-        <Image source={{ uri: visual.uri }} style={styles.image} resizeMode="contain" />
+        // 列表缩略图里照片铺满（与桌面端一致）；复习卡上完整显示
+        <Image
+          source={{ uri: visual.uri }}
+          style={styles.image}
+          resizeMode={height < COMPACT_MAX && visual.source === 'wikipedia' ? 'cover' : 'contain'}
+        />
       ) : visual?.emoji ? (
         <Text style={{ fontSize: emojiSize, lineHeight: emojiSize * 1.2 }}>{visual.emoji}</Text>
       ) : height < COMPACT_MAX ? (
@@ -121,7 +126,7 @@ export function VisualBox({
 const styles = StyleSheet.create({
   box: { borderRadius: 12, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   image: { width: '100%', height: '100%' },
-  /** 线条图标贴边会显得挤：留一点内边距 */
-  svg: { width: '100%', height: '100%', padding: 8 },
+  /** 线条图标贴边会显得挤：留一点内边距；Mulberry 符号多是黑色剪影，垫白底深色模式下才看得清 */
+  svg: { width: '100%', height: '100%', padding: 8, backgroundColor: '#FFFFFF' },
   empty: { fontSize: 12, textAlign: 'center', paddingHorizontal: 12 }
 })

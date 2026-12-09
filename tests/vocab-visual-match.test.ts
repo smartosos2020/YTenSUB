@@ -47,6 +47,18 @@ describe('释义解析', () => {
 describe('emoji 候选', () => {
   it('手工表直接命中', () => {
     expect(firstEmoji('angry')).toBe('😠')
+    expect(emojiCandidates('peach', 'n. 桃子, 桃树, 桃色')[0]?.emoji).toBe('🍑')
+    expect(emojiCandidates('happy', 'a. 快乐的, 幸福的, 愉快的, 恰当的')[0]?.emoji).toBe('😊')
+  })
+
+  it('手工表也核对释义：释义是别的意思时不用', () => {
+    // 真机上见到的：man 存的是 manned 的释义
+    expect(emojiCandidates('man', 'a. 有人驾驶的, 有人操纵的').map((c) => c.emoji)).not.toContain('👨')
+    expect(emojiCandidates('man', 'n. 男人, 人类, 人')[0]?.emoji).toBe('👨')
+    expect(emojiCandidates('bank', 'n. 河岸, 堤').map((c) => c.emoji)).not.toContain('🏦')
+    expect(emojiCandidates('fire', 'vt. 解雇, 开除').map((c) => c.emoji)).not.toContain('🔥')
+    expect(emojiCandidates('run', 'vt. 经营, 管理').map((c) => c.emoji)).not.toContain('🏃')
+    expect(emojiCandidates('mouse', 'n. 鼠标').map((c) => c.emoji)).not.toContain('🐁')
   })
 
   it('CLDR 关键词 + 中文释义核对选出贴切的 emoji', () => {

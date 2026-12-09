@@ -72,7 +72,8 @@ function VocabVisualThumb({ item, enabled }: { item: VocabItem; enabled: boolean
         {!visible || loading ? (
           <span className="text-[11px] text-fg-3">{visible ? '正在匹配图片…' : '等待加载…'}</span>
         ) : visual?.imageDataUrl ? (
-          // 照片铺满缩略图；图标完整显示（铺满会把 emoji、符号裁掉一半）
+          // 照片铺满缩略图；图标完整显示（铺满会把 emoji、符号裁掉一半）。
+          // Mulberry 符号多是黑色剪影：垫白底，深色模式下才看得清
           <img
             src={visual.imageDataUrl}
             alt={`${item.text} 的图片释义`}
@@ -80,7 +81,7 @@ function VocabVisualThumb({ item, enabled }: { item: VocabItem; enabled: boolean
             className={
               visual.source === 'wikipedia'
                 ? 'absolute inset-0 size-full object-cover'
-                : 'absolute inset-0 size-full object-contain p-3'
+                : `absolute inset-0 size-full object-contain p-3${visual.source === 'mulberry' ? ' bg-white' : ''}`
             }
           />
         ) : visual?.emoji ? (

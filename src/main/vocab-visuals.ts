@@ -40,10 +40,11 @@ interface VisualCandidate extends Omit<StoredVisual, 'fileName' | 'mime' | 'byte
 }
 
 /**
- * 清单格式版本。3 = 图标 + 维基百科（按中文释义核对）；
- * 旧版（照片库关键词搜索）的清单与图片在启动时整体删除，不等 LRU 慢慢淘汰。
+ * 清单格式版本。4 = 图标 + 维基百科（按中文释义核对，人工 emoji 表也核对）；
+ * 旧版的清单与图片在启动时整体删除，不等 LRU 慢慢淘汰：
+ * 2 及以前是照片库关键词搜索，3 的人工 emoji 表没核对释义。
  */
-const MANIFEST_VERSION = 3
+const MANIFEST_VERSION = 4
 const CACHE_LIMIT_BYTES = 10 * 1024 * 1024
 const CACHE_ENTRY_LIMIT = 5000
 /** 确实没有可用图片：7 天内不再查找 */

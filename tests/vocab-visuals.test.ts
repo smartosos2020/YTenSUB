@@ -208,7 +208,26 @@ describe('旧版缓存', () => {
 
     expect(visuals.sizeBytes).toBe(0)
     expect(fs.existsSync(path.join(images, 'old.img'))).toBe(false)
-    expect(JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'))).toEqual({ version: 3, entries: {} })
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'))).toEqual({ version: 4, entries: {} })
+  })
+
+  it('人工 emoji 表没核对释义的 v3 清单也整体删除，按新规则重选', async () => {
+    const images = path.join(dir, 'images')
+    fs.mkdirSync(images, { recursive: true })
+    fs.writeFileSync(path.join(images, 'man.svg'), '<svg/>')
+    fs.writeFileSync(
+      path.join(dir, 'manifest.json'),
+      JSON.stringify({
+        version: 3,
+        entries: { k: { visual: { source: 'noto', id: '1f468', alt: 'man', fileName: 'man.svg', mime: 'image/svg+xml', bytes: 6 }, touchedAt: 1 } }
+      })
+    )
+    const fetchFn = routed()
+
+    const visuals = cache(fetchFn, undefined, dir)
+    expect(fs.existsSync(path.join(images, 'man.svg'))).toBe(false)
+    expect(await visuals.get({ text: 'man', translation: 'a. 有人驾驶的, 有人操纵的', sentence: '' })).toBeNull()
+    expect(fetchFn).not.toHaveBeenCalled()
   })
 
   it('新版清单重启后仍能命中，不再联网', async () => {

@@ -86,12 +86,17 @@ function ReviewVisual({
         {loading && !visual ? (
           <span className="text-xs text-fg-3">正在匹配图片释义…</span>
         ) : visual?.imageDataUrl ? (
-          // 贴满固定高度的框：网格里 h-full 解析不出高度，图片会按自身比例撑高再被裁掉
+          // 贴满固定高度的框：网格里 h-full 解析不出高度，图片会按自身比例撑高再被裁掉。
+          // Mulberry 符号多是黑色剪影：垫白底，深色模式下才看得清
           <img
             src={visual.imageDataUrl}
             alt={`${item.text} 的图片释义`}
             draggable={false}
-            className={cn('absolute inset-0 size-full object-contain', visual.source !== 'wikipedia' && 'p-4')}
+            className={cn(
+              'absolute inset-0 size-full object-contain',
+              visual.source !== 'wikipedia' && 'p-4',
+              visual.source === 'mulberry' && 'bg-white'
+            )}
           />
         ) : visual?.emoji ? (
           <span className="text-6xl leading-none" role="img" aria-label={visual.alt}>
