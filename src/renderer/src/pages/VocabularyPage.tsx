@@ -7,7 +7,7 @@ import { speakWord } from '../speech'
 import { MASTERED_LEVEL, VocabItem } from '../../../shared/types'
 import { formatClock } from '../../../shared/sentence-nav'
 import PageShell from '../components/PageShell'
-import type { VocabVisualResult } from '../../../shared/vocab-visual'
+import { visualSourceLabel, type VocabVisualResult } from '../../../shared/vocab-visual'
 import { useDueCount } from '../hooks/useDueCount'
 import { openVideoInBrowse } from '../lib/open-video'
 import { Button } from '../components/ui/button'
@@ -21,12 +21,6 @@ import { Tip } from '../components/ui/tip'
 
 function isMastered(v: VocabItem): boolean {
   return v.reviewLevel !== undefined && v.reviewLevel >= MASTERED_LEVEL
-}
-
-export function visualSourceLabel(source: VocabVisualResult['source']): string {
-  if (source === 'noto') return 'Noto Emoji'
-  if (source === 'openverse') return 'Openverse'
-  return 'Wikimedia Commons'
 }
 
 const META_BTN =
@@ -78,11 +72,16 @@ function VocabVisualThumb({ item, enabled }: { item: VocabItem; enabled: boolean
         {!visible || loading ? (
           <span className="text-[11px] text-fg-3">{visible ? '正在匹配图片…' : '等待加载…'}</span>
         ) : visual?.imageDataUrl ? (
+          // 照片铺满缩略图；图标完整显示（铺满会把 emoji、符号裁掉一半）
           <img
             src={visual.imageDataUrl}
             alt={`${item.text} 的图片释义`}
             draggable={false}
-            className="size-full object-cover"
+            className={
+              visual.source === 'wikipedia'
+                ? 'absolute inset-0 size-full object-cover'
+                : 'absolute inset-0 size-full object-contain p-3'
+            }
           />
         ) : visual?.emoji ? (
           <span className="text-5xl leading-none" role="img" aria-label={visual.alt}>

@@ -803,7 +803,7 @@ export default function SettingsPage(): JSX.Element {
             <SwitchRow
               icon={ImageIcon}
               title="复习时显示图片释义"
-              hint="优先开源图标，再从 Openverse / Wikimedia 匹配；图片缓存最多 10 MB"
+              hint="用开源图标和维基百科配图，按中文释义核对，拿不准就不配；图片缓存最多 10 MB"
               checked={settings.reviewImages !== false}
               onChange={(v) => update({ reviewImages: v })}
             />

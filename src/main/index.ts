@@ -20,7 +20,7 @@ import type { CachedEntitlement } from '../shared/entitlement'
 import type { CuratedFeedback } from '../shared/curated-feedback'
 import { estimateLevelByFreq } from './cefr'
 import { CURATED_SNAPSHOT_URL, CURATED_INDEX_URL, CURATED_INC_URL_BASE } from '../shared/curated-config'
-import { VocabVisuals, isLikelyConcreteNoun } from './vocab-visuals'
+import { VocabVisuals } from './vocab-visuals'
 import { UPDATE_URL, INSTALLER_URL } from './update-config'
 import type { VocabVisualRequest } from '../shared/vocab-visual'
 import type { LocalVideoFile } from '../shared/local-media'
@@ -387,48 +387,6 @@ function applyProxy(proxy: string): void {
   void session.fromPartition(UPDATER_SESSION_PARTITION, { cache: false }).setProxy(config)
 }
 
-/**
- * 有 LLM 时把“单词+释义+原句”压成 1~3 个可视化英文关键词；
- * 未配置 LLM 时只对词典明确标注的名词查图，避免给抽象动词硬配错误图片。
- */
-async function vocabVisualQuery(item: VocabVisualRequest): Promise<string | null> {
-  const text = String(item.text ?? '').trim().slice(0, 80)
-  const translation = String(item.translation ?? '').trim().slice(0, 500)
-  const sentence = String(item.sentence ?? '').trim().slice(0, 500)
-  if (!text) return null
-  const s = store.getSettings()
-  if (!s.llm.baseUrl || !s.llm.apiKey || !s.llm.model) {
-    return isLikelyConcreteNoun(text, translation) ? text : null
-  }
-  const raw = await llmChat(
-    s.llm,
-    [
-      {
-        role: 'system',
-        content:
-          '你为英语生词选择图片检索词。根据当前语境，把词义转成一张清晰、适合学习且不含文字的画面；抽象词要使用具体视觉隐喻，例如 hesitate→person crossroads、fiduciary→trust handshake。只返回 JSON：{"imageable":true或false,"query":"1到3个具体英文关键词"}。只有冠词、介词等无法成像的功能词才 imageable=false；不要输出解释。'
-      },
-      { role: 'user', content: `单词：${text}\n中文释义：${translation}\n例句：${sentence}` }
-    ],
-    (url, init) => net.fetch(url, init),
-    0.1
-  )
-  if (!raw) return isLikelyConcreteNoun(text, translation) ? text : null
-  try {
-    const json = raw.match(/\{[\s\S]*\}/)?.[0]
-    if (!json) return null
-    const parsed = JSON.parse(json) as { imageable?: boolean; query?: string }
-    if (parsed.imageable !== true) return null
-    const query = String(parsed.query ?? '')
-      .replace(/[^A-Za-z0-9 '-]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-    return query ? query.slice(0, 120) : null
-  } catch {
-    return isLikelyConcreteNoun(text, translation) ? text : null
-  }
-}
-
 function registerIpc(): void {
   ipcMain.handle('translate:text', async (_e, text: string) => {
     const s = store.getSettings()
@@ -540,7 +498,7 @@ function registerIpc(): void {
       translation: String(item?.translation ?? '').slice(0, 1000),
       sentence: String(item?.sentence ?? '').slice(0, 1000)
     }
-    return vocabVisuals.get(request, () => vocabVisualQuery(request), refresh === true)
+    return vocabVisuals.get(request, refresh === true)
   })
   ipcMain.handle('vocab:visual-cache-size', () => vocabVisuals.sizeBytes)
   ipcMain.handle('vocab:visual-cache-clear', () => vocabVisuals.clear())

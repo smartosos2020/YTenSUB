@@ -9,7 +9,7 @@ import type { VocabVisualResult } from '../../../shared/vocab-visual'
 import { countDue, dayKey, estimateMinutes, isDue, nextLevel, shuffle, todayProgress } from '../../../shared/review'
 import { highlightParts } from '../../../shared/highlight'
 import PageShell from '../components/PageShell'
-import { visualSourceLabel } from './VocabularyPage'
+import { visualSourceLabel } from '../../../shared/vocab-visual'
 import { Button } from '../components/ui/button'
 import { Switch } from '../components/ui/switch'
 import { Progress } from '../components/ui/progress'
@@ -82,15 +82,16 @@ function ReviewVisual({
   if (!enabled || !(revealed || (item.reviewLevel ?? 0) <= 1)) return null
   return (
     <div className="flex w-full flex-col gap-1" aria-live="polite">
-      <div className="grid h-44 place-items-center overflow-hidden rounded-md bg-hover">
+      <div className="relative grid h-44 place-items-center overflow-hidden rounded-md bg-hover">
         {loading && !visual ? (
           <span className="text-xs text-fg-3">正在匹配图片释义…</span>
         ) : visual?.imageDataUrl ? (
+          // 贴满固定高度的框：网格里 h-full 解析不出高度，图片会按自身比例撑高再被裁掉
           <img
             src={visual.imageDataUrl}
             alt={`${item.text} 的图片释义`}
             draggable={false}
-            className="size-full object-contain"
+            className={cn('absolute inset-0 size-full object-contain', visual.source !== 'wikipedia' && 'p-4')}
           />
         ) : visual?.emoji ? (
           <span className="text-6xl leading-none" role="img" aria-label={visual.alt}>

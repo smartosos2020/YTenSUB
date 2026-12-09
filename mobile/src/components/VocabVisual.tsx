@@ -1,13 +1,35 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native'
+import { SvgXml } from 'react-native-svg'
+import * as FileSystem from 'expo-file-system/legacy'
 import ImageOff from 'lucide-react-native/icons/image-off'
+import { visualSourceLabel } from '../../../src/shared/vocab-visual'
 import type { VocabItem } from '../lib/storage'
 import { MobileVocabVisual, vocabVisualGet } from '../lib/vocabVisual'
 import { useTheme } from '../lib/theme'
 
 export function visualSourceName(v: MobileVocabVisual): string {
-  const source = v.source === 'noto' ? 'Noto Emoji' : v.source === 'openverse' ? 'Openverse' : 'Wikimedia Commons'
-  return `${v.creator || source}${v.license ? ` · ${v.license}` : ''}`
+  return `${v.creator || visualSourceLabel(v.source)}${v.license ? ` · ${v.license}` : ''}`
+}
+
+/** Mulberry 符号是 SVG：RN 的 Image 不能显示，读出缓存文件用 react-native-svg 渲染 */
+function SvgFile({ uri }: { uri: string }): React.JSX.Element | null {
+  const [xml, setXml] = useState<string | null>(null)
+  useEffect(() => {
+    let alive = true
+    setXml(null)
+    FileSystem.readAsStringAsync(uri)
+      .then((text) => {
+        if (alive) setXml(text)
+      })
+      .catch(() => {
+        /* 读不到按无图处理 */
+      })
+    return () => {
+      alive = false
+    }
+  }, [uri])
+  return xml ? <SvgXml xml={xml} width="100%" height="100%" /> : null
 }
 
 /** 单词配图：挂载就取图；refresh() = 换一张 / 重新匹配。只采用最后一次请求的结果，卸载后不再 setState */
@@ -76,6 +98,10 @@ export function VisualBox({
     <View style={[styles.box, { height, backgroundColor: p.hover }]}>
       {loading && !visual ? (
         <ActivityIndicator color={p.fg3} />
+      ) : visual?.uri && visual.svg ? (
+        <View style={styles.svg}>
+          <SvgFile uri={visual.uri} />
+        </View>
       ) : visual?.uri ? (
         <Image source={{ uri: visual.uri }} style={styles.image} resizeMode="contain" />
       ) : visual?.emoji ? (
@@ -95,5 +121,7 @@ export function VisualBox({
 const styles = StyleSheet.create({
   box: { borderRadius: 12, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   image: { width: '100%', height: '100%' },
+  /** 线条图标贴边会显得挤：留一点内边距 */
+  svg: { width: '100%', height: '100%', padding: 8 },
   empty: { fontSize: 12, textAlign: 'center', paddingHorizontal: 12 }
 })
