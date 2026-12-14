@@ -26,7 +26,7 @@ import { createPrefsUploader, PrefsUploader } from '../lib/prefs-sync'
 import PaywallSheet from '../components/PaywallSheet'
 import { ActionSheet } from '../components/ActionSheet'
 import { InitialAvatar, VideoCard } from '../components/VideoCard'
-import { filterSensitiveVideos } from '../lib/sensitive'
+import { filterSensitiveVideos, visibleChannels } from '../lib/sensitive'
 import {
   CuratedFeedback,
   emptyFeedback,
@@ -233,7 +233,12 @@ export default function CuratedScreen({ isActive, onOpenVideo, onGoMy }: Props):
   const items = useMemo(() => ranked.slice(0, shown), [ranked, shown])
   const watched = useMemo(() => new Set(feedback.watchedVideos), [feedback])
 
-  const creators = useMemo(() => [...new Set(videos.map((v) => v.channel).filter(Boolean))], [videos])
+  // 视频全被敏感过滤的创作者不列出（否则点进去永远是空页）
+  const creators = useMemo(() => visibleChannels(videos, filterOn), [videos, filterOn])
+  // 选中的频道从列表消失（过滤开关变化 / 刷新后下架）时回到"全部频道"
+  useEffect(() => {
+    if (creator && !creators.includes(creator)) setCreator(null)
+  }, [creators, creator])
   const allTags = useMemo(() => [...new Set(videos.flatMap((v) => v.tags))], [videos])
 
   /** 优先使用本地字幕；pro+ 从 Worker 鉴权下载，其余情况走 YouTube 抓取。 */

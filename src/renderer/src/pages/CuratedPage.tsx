@@ -7,7 +7,7 @@ import { CuratedVideo, rankCurated } from '../../../shared/curated'
 import { CEFR_LEVELS, CefrLevel, FAV_TAG_PRESETS, Favorite } from '../../../shared/types'
 import { AuthSession, Plan, fetchFilterSensitive, fetchProCues } from '../../../shared/auth-api'
 import { FREE_DAILY_QUOTA, sessionPlan } from '../../../shared/entitlement'
-import { filterSensitiveVideos } from '../../../shared/sensitive'
+import { filterSensitiveVideos, visibleChannels } from '../../../shared/sensitive'
 import { relativeDate } from '../../../shared/card-format'
 import {
   CuratedFeedback,
@@ -140,10 +140,12 @@ export default function CuratedPage({ isActive }: Props): JSX.Element {
   // 卡片区滚动：下滑后右下角浮出"回到顶部"小火箭
   const gridRef = useRef<HTMLDivElement>(null)
   const [showTop, setShowTop] = useState(false)
-  const creators = useMemo(
-    () => [...new Set(videos.map((v) => v.channel).filter(Boolean))].sort(),
-    [videos]
-  )
+  // 视频全被敏感过滤的创作者不列出（否则点进去永远是空页）
+  const creators = useMemo(() => visibleChannels(videos, filterSensitive).sort(), [videos, filterSensitive])
+  // 选中的创作者从列表消失（过滤开关变化 / 刷新后下架）时回到"全部"，免得筛选生效却看不到选了谁
+  useEffect(() => {
+    if (creatorFilter && !creators.includes(creatorFilter)) setCreatorFilter(null)
+  }, [creators, creatorFilter])
   // 已选中的创作者即使不匹配搜索词也留在左栏（保持高亮），否则筛选仍生效却看不到选了谁
   const creatorsShown = useMemo(
     () => (q ? creators.filter((c) => c === creatorFilter || c.toLowerCase().includes(q)) : creators),

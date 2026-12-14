@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { filterSensitiveVideos, isSensitiveVideo } from '../src/shared/sensitive'
+import { filterSensitiveVideos, isSensitiveVideo, visibleChannels } from '../src/shared/sensitive'
 
 describe('isSensitiveVideo', () => {
   it('News & Politics 官方分类命中', () => {
@@ -44,5 +44,22 @@ describe('filterSensitiveVideos', () => {
   })
   it('开关关：原样', () => {
     expect(filterSensitiveVideos(list, false)).toHaveLength(2)
+  })
+})
+
+describe('visibleChannels', () => {
+  const list = [
+    { channel: 'DW News', title: 'Germany today', tags: ['新闻'] },
+    { channel: 'TED', title: 'How the US Election Works' },
+    { channel: 'TED', title: 'The science of sleep' },
+    { channel: 'Bloomberg Television', title: 'Markets wrap', tags: ['新闻'] },
+    { channel: 'Veritasium', title: 'Why the sky is blue' },
+    { channel: '', title: 'No channel' }
+  ]
+  it('开关开：视频全被过滤的创作者不出现，部分被过滤的保留', () => {
+    expect(visibleChannels(list, true)).toEqual(['TED', 'Veritasium'])
+  })
+  it('开关关：全部创作者按首次出现顺序去重', () => {
+    expect(visibleChannels(list, false)).toEqual(['DW News', 'TED', 'Bloomberg Television', 'Veritasium'])
   })
 })

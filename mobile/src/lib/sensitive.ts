@@ -4,6 +4,7 @@ export {
   SENSITIVE_CHANNELS,
   SENSITIVE_TITLE_KEYWORDS,
   isSensitiveVideo,
-  filterSensitiveVideos
+  filterSensitiveVideos,
+  visibleChannels
 } from '../../../src/shared/sensitive'
 export type { SensitiveCheckTarget } from '../../../src/shared/sensitive'

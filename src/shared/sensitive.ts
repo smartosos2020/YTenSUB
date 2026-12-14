@@ -57,3 +57,13 @@ export function filterSensitiveVideos<T extends SensitiveCheckTarget>(list: T[],
   if (!filterOn) return list
   return list.filter((v) => !isSensitiveVideo(v))
 }
+
+/**
+ * 精选页创作者列表：过滤后仍有可见视频的频道（按首次出现顺序去重，空频道名略过）。
+ * 视频全被敏感过滤的创作者不列出，否则点进去永远是空页。
+ */
+export function visibleChannels<T extends SensitiveCheckTarget>(list: T[], filterOn: boolean): string[] {
+  const out = new Set<string>()
+  for (const v of filterSensitiveVideos(list, filterOn)) if (v.channel) out.add(v.channel)
+  return [...out]
+}
